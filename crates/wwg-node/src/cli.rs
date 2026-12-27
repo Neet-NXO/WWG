@@ -1,4 +1,5 @@
-//! 三个程序的命令行：`wwg`、`wwg-ctl`、`wwg-relay`。除了运行服务和初始化，都只是向后台服务发请求再排版。
+//! 命令行。成员、控制器（`wwg ctl`）和独立中继（`wwg relay`）是同一个程序的三种角色。
+//! 除了运行服务和初始化，都只是向后台服务发请求再排版。
 use crate::api::call;
 use crate::files::{DIRECT, Prefs};
 use crate::test::{Delay, Report, Way};
@@ -73,19 +74,67 @@ impl Args {
 }
 
 /// 一行版本号。提交号由编译时的环境变量给出。
-fn version(name: &str) -> String {
+fn version() -> Outcome {
     let commit = option_env!("WWG_COMMIT").filter(|x| !x.is_empty()).map_or(String::new(), |x| format!(" ({x})"));
-    format!("{name} {}{commit}", env!("CARGO_PKG_VERSION"))
+    println!("wwg {}{commit}", env!("CARGO_PKG_VERSION"));
+    Ok(())
 }
 
-fn finish(r: Outcome) {
+/// 本机可以同时运行几种角色，各有自己的服务、状态目录和套接字。
+#[derive(Clone, Copy, PartialEq)]
+enum Role {
+    Member,
+    Ctl,
+    /// 加入网络后只转发，没有虚拟网卡。
+    Relay,
+}
+impl Role {
+    /// 服务、默认的状态目录和套接字都叫这个名称。
+    fn name(self) -> &'static str {
+        ["wwg", "wwg-ctl", "wwg-relay"][self as usize]
+    }
+    /// 命令行上的写法。
+    fn call(self) -> &'static str {
+        ["wwg", "wwg ctl", "wwg relay"][self as usize]
+    }
+    /// 取走命令开头的角色。双端直连的监听端用 `wwg relay approve <成员>` 批准别的设备当中继，那仍是成员的命令。
+    fn take(a: &mut Args) -> Role {
+        let role = match a.list.iter().map(String::as_str).collect::<Vec<_>>()[..] {
+            ["ctl", ..] => Role::Ctl,
+            ["relay", "approve" | "revoke", ..] => Role::Member,
+            ["relay", ..] => Role::Relay,
+            _ => Role::Member,
+        };
+        if role != Role::Member {
+            a.word();
+        }
+        role
+    }
+}
+
+pub fn main() {
+    let mut a = Args::new();
+    let r = if a.list.first().is_some_and(|x| x == "bench-node") { crate::bench(&a.list[1..]) } else { run(&mut a) };
     if let Err(e) = r {
         eprintln!("{e}");
         std::process::exit(1);
     }
 }
+fn run(a: &mut Args) -> Outcome {
+    // 这两个选项写在哪里都可以，所以要先取走，才知道头一个词是什么。
+    let (state, socket) = (a.value("--state")?, a.value("--socket")?);
+    let role = Role::take(a);
+    let state = state.map_or_else(|| crate::files::default_dir(role.name()).map_err(|e| e.to_string()), |x| Ok(x.into()))?;
+    let p = Paths { state, socket: socket.map_or_else(|| crate::api::default_path(role.name()), PathBuf::from) };
+    if role == Role::Ctl { controller(a, p) } else { member(a, p, role) }
+}
 
-// ---------------------------------------------------------------- wwg、wwg-relay
+struct Paths {
+    state: PathBuf,
+    socket: PathBuf,
+}
+
+// ---------------------------------------------------------------- 成员和独立中继
 
 const HELP: &str = "\
 用法：wwg <命令>
@@ -101,7 +150,7 @@ const HELP: &str = "\
                                     发起端。--host 用来补充加入码里没有的监听端地址
                                     后台服务没有运行时，以上两条命令就在前台运行它
   members | code | codes | drop-code <编号> | kick <设备>… | rename <设备> <名称> | ip <设备> <地址>
-  settings [键=值]… | rotate        在监听端管理接进来的设备，用法与 wwg-ctl 的同名命令相同
+  settings [键=值]… | rotate        在监听端管理接进来的设备，用法与 wwg ctl 的同名命令相同
 
   join [加入码] [--name 设备名] [--label 标签]…
                                     加入控制器管理的网络。不写加入码或写 - 时从标准输入读：
@@ -136,6 +185,29 @@ const HELP: &str = "\
   carrier allow <udp,tcp,tls>       允许使用的承载；去掉 udp 就完全不用 UDP
   set [键=值]…                      查看或修改设置
   clean                             服务被强行终止后，清除留在本机的路由、防火墙规则和 DNS 设置
+  version                           版本号
+  upgrade [--check] [--version 版本] [--from 目录或网址]
+                                    换成新版本，再重启本机正在运行的 WWG 服务；新版本启动不了时自动换回。
+                                    --check 只看有没有新版本
+
+同一个程序的另外两种角色，各有自己的服务和状态目录，可以与成员同时运行：
+  ctl <命令>                        控制器：建立和管理网络，带网页控制台，兼默认中继；见 wwg ctl help
+  relay <命令>                      独立中继；见 wwg relay help
+
+通用选项：--state 目录   --socket 路径
+";
+const RELAY: &str = "\
+用法：wwg relay <命令>              独立中继：加入网络后只为别的设备转发，没有虚拟网卡
+
+  up                                在前台运行后台服务（通常由系统服务管理器启动）
+  join [加入码] [--name 设备名]     加入网络。不写加入码或写 - 时从标准输入读。
+                                    加入以后，在控制器上批准它当中继：wwg ctl relay approve <设备名>
+  leave                             离开网络，删除本机的网络资料
+  status [--json]                   所在的网络和各成员的线路
+  test <成员> [--bulk 10s] [--json] 延迟、丢包和速率，用法与 wwg test 相同
+  debug [文件]                      打包诊断资料，用法与 wwg debug 相同
+  carrier allow <udp,tcp,tls>       允许使用的承载
+  set [键=值]…                      查看或修改设置
 
 通用选项：--state 目录   --socket 路径
 ";
@@ -143,33 +215,17 @@ const HELP: &str = "\
 const SERVICE: &str = "\
 Windows：service install | remove   安装或删除系统服务
 ";
-
-struct Paths {
-    state: PathBuf,
-    socket: PathBuf,
+fn help(text: &str) -> Outcome {
+    print!("{text}");
+    #[cfg(windows)]
+    print!("{SERVICE}");
+    Ok(())
 }
-fn paths(a: &mut Args, name: &str) -> Result<Paths, String> {
-    let state = match a.value("--state")? {
-        Some(x) => x.into(),
-        None => crate::files::default_dir(name).map_err(|e| e.to_string())?,
-    };
-    let socket = a.value("--socket")?.map_or_else(|| crate::api::default_path(name), PathBuf::from);
-    Ok(Paths { state, socket })
+fn unknown(word: &str, role: Role) -> Outcome {
+    Err(format!("没有这个命令：{word}。运行 {} help 查看用法", role.call()))
 }
 
-pub fn wwg() {
-    let mut a = Args::new();
-    if a.list.first().is_some_and(|x| x == "bench-node") {
-        return finish(crate::bench(&a.list[1..]));
-    }
-    finish(member(&mut a, "wwg", false));
-}
-pub fn relay() {
-    finish(member(&mut Args::new(), "wwg-relay", true));
-}
-
-fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
-    let p = paths(a, name)?;
+fn member(a: &mut Args, p: Paths, role: Role) -> Outcome {
     let s = &p.socket;
     let json = a.flag("--json");
     let ask = |v: Value| call(s, &v, |_| {});
@@ -186,7 +242,7 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
     match a.word().as_str() {
         "up" | "run" => {
             a.done()?;
-            serve(&p, headless)
+            serve(&p, role)
         }
         "listen" => {
             let hosts = a.values("--host")?;
@@ -199,7 +255,7 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
                 req["max"] = n.parse::<u32>().map_err(|_| format!("--max 应为数字：{n}"))?.into();
             }
             a.done()?;
-            front(&p, headless, move |s| {
+            front(&p, role, move |s| {
                 let v = call(s, &req, |_| {})?;
                 if json {
                     println!("{v:#}");
@@ -213,7 +269,7 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
             let code = a.word();
             a.done()?;
             let code = if code.is_empty() || code == "-" { ask_code()? } else { code };
-            front(&p, headless, move |s| {
+            front(&p, role, move |s| {
                 call(s, &json!({ "cmd": "join", "code": code, "name": name, "hosts": hosts }), |_| {})?;
                 wait_join(s, "监听端")
             })
@@ -222,8 +278,8 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
         "service" => {
             let removed = a.list.first().is_some_and(|x| x == "remove");
             let state = p.state.clone();
-            system_service(a, name, p, move |p| serve(p, headless))?;
-            if removed && !headless { client::clean(&state).map_err(|e| e.to_string()) } else { Ok(()) }
+            system_service(a, role, p, move |p| serve(p, role))?;
+            if removed && role == Role::Member { client::clean(&state).map_err(|e| e.to_string()) } else { Ok(()) }
         }
         "clean" => {
             a.done()?;
@@ -429,7 +485,7 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
                 if ok(&v) {
                     format!("{ips} 可以借出了。在要用它的设备上运行：wwg exit use {} --ip 地址", text(&v["me"]["name"]))
                 } else if v["joined"] == true {
-                    format!("{ips} 还在等管理员批准：wwg-ctl lend approve {}", text(&v["me"]["name"]))
+                    format!("{ips} 还在等管理员批准：wwg ctl lend approve {}", text(&v["me"]["name"]))
                 } else {
                     format!("{ips} 会在加入网络之后借出")
                 }
@@ -461,23 +517,16 @@ fn member(a: &mut Args, name: &str, headless: bool) -> Outcome {
             }
             set(new)
         }
-        "version" | "--version" | "-V" => {
-            println!("{}", version(name));
-            Ok(())
-        }
-        "" | "help" | "--help" | "-h" => {
-            print!("{}", if headless { HELP.replace("wwg ", "wwg-relay ") } else { HELP.into() });
-            #[cfg(windows)]
-            print!("{SERVICE}");
-            Ok(())
-        }
-        x => admin(a, s, x, json).unwrap_or_else(|| Err(format!("没有这个命令：{x}。运行 {name} help 查看用法"))),
+        "version" | "--version" | "-V" => version(),
+        "upgrade" => crate::upgrade::run(std::mem::take(&mut a.list)),
+        "" | "help" | "--help" | "-h" => help(if role == Role::Relay { RELAY } else { HELP }),
+        x => admin(a, s, x, json).unwrap_or_else(|| unknown(x, role)),
     }
 }
 
 /// 运行成员或中继，直到收到终止信号或 stop 命令。
-fn serve(p: &Paths, headless: bool) -> Outcome {
-    let fail = |e: io::Error| format!("启动失败：{e}");
+fn serve(p: &Paths, role: Role) -> Outcome {
+    let (fail, headless) = (|e: io::Error| format!("启动失败：{e}"), role == Role::Relay);
     if headless {
         // 专门的中继：启动时就宣告这项能力。
         let d = crate::files::Dir::open(&p.state).map_err(fail)?;
@@ -492,7 +541,7 @@ fn serve(p: &Paths, headless: bool) -> Outcome {
 }
 
 /// 后台服务在运行就交给它；没有运行就在前台运行它，同时执行 work。work 失败时服务也停下。
-fn front(p: &Paths, headless: bool, work: impl FnOnce(&Path) -> Outcome + Send + 'static) -> Outcome {
+fn front(p: &Paths, role: Role, work: impl FnOnce(&Path) -> Outcome + Send + 'static) -> Outcome {
     let status = json!({ "cmd": "status" });
     match call(&p.socket, &status, |_| {}) {
         Ok(_) => return work(&p.socket),
@@ -512,10 +561,10 @@ fn front(p: &Paths, headless: bool, work: impl FnOnce(&Path) -> Outcome + Send +
             Err(e) => eprintln!("{e}"),
             Ok(()) => {}
         }
-        println!("正在前台运行，按 Ctrl-C 停止。以后用 wwg up 或系统服务启动，会自动恢复连接");
+        println!("正在前台运行，按 Ctrl-C 停止。以后用 {} up 或系统服务启动，会自动恢复连接", role.call());
         Ok(())
     });
-    serve(p, headless)?;
+    serve(p, role)?;
     // 被 Ctrl-C 打断时 work 可能还没有做完，不必等它。
     if w.is_finished() { w.join().unwrap_or(Ok(())) } else { Ok(()) }
 }
@@ -537,23 +586,25 @@ fn listening(o: &mut impl Write, v: &Value) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn system_service(a: &mut Args, name: &str, p: Paths, work: impl Fn(&Paths) -> Outcome + Send + Sync + 'static) -> Outcome {
+fn system_service(a: &mut Args, role: Role, p: Paths, work: impl Fn(&Paths) -> Outcome + Send + Sync + 'static) -> Outcome {
     use service::windows as sys;
     let op = a.word();
     a.done()?;
     match op.as_str() {
         "install" => {
-            let exe = sys::install(name, &[format!("--state={}", p.state.display()), format!("--socket={}", p.socket.display())])?;
+            let own = [format!("--state={}", p.state.display()), format!("--socket={}", p.socket.display())];
+            let args: Vec<String> = role.call().split(' ').skip(1).chain(["service", "run"]).map(String::from).chain(own).collect();
+            let exe = sys::install(role.name(), &args)?;
             println!("服务已安装并启动，开机自动运行。程序在 {}，日志在 {}", exe.display(), p.state.join("log.txt").display());
             Ok(())
         }
         "remove" => {
-            sys::remove(name)?;
+            sys::remove(role.name())?;
             println!("服务已删除。本机的身份和设置还在 {}", p.state.display());
             Ok(())
         }
-        "run" => sys::run(name, &p.state.clone(), move || work(&p)),
-        _ => Err(format!("用法：{name} service install | remove")),
+        "run" => sys::run(role.name(), &p.state.clone(), move || work(&p)),
+        _ => Err(format!("用法：{} service install | remove", role.call())),
     }
 }
 
@@ -590,7 +641,7 @@ fn read_code(input: impl BufRead, ask: bool) -> Result<String, String> {
     .map_err(|e| format!("读不到加入码：{e}"))?;
     if s.trim().is_empty() { Err("缺少加入码".into()) } else { Ok(s.trim().into()) }
 }
-/// 本机编号的前几位，与 `wwg-ctl pending` 列出的一样长，供管理员核对：设备名是自己报的，谁都可以冒用。
+/// 本机编号的前几位，与 `wwg ctl pending` 列出的一样长，供管理员核对：设备名是自己报的，谁都可以冒用。
 fn own_id(v: &Value) -> String {
     text(&v["id"]).chars().take(ctl::SHORT).collect()
 }
@@ -961,15 +1012,15 @@ fn test(s: &Path, json: bool, req: Value) -> Outcome {
     Ok(())
 }
 
-// ---------------------------------------------------------------- wwg-ctl
+// ---------------------------------------------------------------- 控制器
 
 const CTL: &str = "\
-用法：wwg-ctl <命令>
+用法：wwg ctl <命令>
 
   init --host 域名或地址… [--name 网络名] [--pool 网段] [--udp 端口] [--tcp 端口] [--tls 端口]
        [--cert 证书 --key 私钥] [--no-relay] [--quota Mbps]
                                     建立网络。端口默认随机
-  run                               在前台运行控制器
+  up                                在前台运行控制器（通常由系统服务管理器启动）
   code [--hours N] [--once | --max N] [--auto] [--tag 标签]… [--note 说明]
                                     新的加入码；--auto 免批准；--max 最多用几次，默认 50，0 为不限
   codes | drop-code <编号>
@@ -995,17 +1046,13 @@ const CTL: &str = "\
 通用选项：--state 目录   --socket 路径
 ";
 
-pub fn control() {
-    finish(controller(&mut Args::new()));
-}
 fn serve_ctl(p: &Paths) -> Outcome {
     let c = ctl::Ctl::new(p.state.clone(), p.socket.clone()).map_err(|e| format!("启动失败：{e}"))?;
     service::catch(c.waker());
     service::notify("READY=1");
     c.run(service::stopping).map_err(|e| e.to_string())
 }
-fn controller(a: &mut Args) -> Outcome {
-    let p = paths(a, "wwg-ctl")?;
+fn controller(a: &mut Args, p: Paths) -> Outcome {
     let json = a.flag("--json");
     let word = a.word();
     match word.as_str() {
@@ -1037,33 +1084,25 @@ fn controller(a: &mut Args) -> Outcome {
             let open = [("TCP", ports.tcp), ("TCP（TLS）", ports.tls)].iter().filter(|x| x.1 != 0).fold(open, |s, x| format!("{s}，{} {}", x.0, x.1));
             ctl::init(&p.state, &hosts, s, ports)?;
             println!(
-                "网络已建立，资料在 {}\n请在防火墙放行：{open}\n接下来运行 wwg-ctl run，再用 wwg-ctl code 取得加入码，或者用 wwg-ctl web 查看网页控制台的网址",
+                "网络已建立，资料在 {}\n请在防火墙放行：{open}\n接下来运行 wwg ctl up，再用 wwg ctl code 取得加入码，或者用 wwg ctl web 查看网页控制台的网址",
                 p.state.display()
             );
             Ok(())
         }
-        "run" => {
+        "up" | "run" => {
             a.done()?;
             serve_ctl(&p)
         }
         #[cfg(windows)]
-        "service" => system_service(a, "wwg-ctl", p, serve_ctl),
+        "service" => system_service(a, Role::Ctl, p, serve_ctl),
         "web" => web(a, &p),
-        "version" | "--version" | "-V" => {
-            println!("{}", version("wwg-ctl"));
-            Ok(())
-        }
-        "" | "help" | "--help" | "-h" => {
-            print!("{CTL}");
-            #[cfg(windows)]
-            print!("{SERVICE}");
-            Ok(())
-        }
-        x => admin(a, &p.socket, x, json).unwrap_or_else(|| Err(format!("没有这个命令：{x}。运行 wwg-ctl help 查看用法"))),
+        "version" | "--version" | "-V" => version(),
+        "" | "help" | "--help" | "-h" => help(CTL),
+        x => admin(a, &p.socket, x, json).unwrap_or_else(|| unknown(x, Role::Ctl)),
     }
 }
 
-/// 管理网络的命令，`wwg-ctl` 和双端直连的监听端 `wwg` 通用。不是这些命令时返回空。
+/// 管理网络的命令，控制器和双端直连的监听端通用。不是这些命令时返回空。
 fn admin(a: &mut Args, socket: &Path, word: &str, json: bool) -> Option<Outcome> {
     const WORDS: [&str; 20] = [
         "code",
@@ -1195,7 +1234,7 @@ fn web(a: &mut Args, p: &Paths) -> Outcome {
             if let Some(at) = url.strip_prefix("http://").map(|u| u.trim_end_matches('/')) {
                 let port = at.rsplit(':').next().unwrap_or("");
                 println!(
-                    "它只在这台机器上能打开。要从别的电脑使用，可以先在那台电脑上运行 ssh -L {port}:{at} 用户@本机，再打开同一个网址；或者用 wwg-ctl web on 0.0.0.0:{port} 对外提供 HTTPS。"
+                    "它只在这台机器上能打开。要从别的电脑使用，可以先在那台电脑上运行 ssh -L {port}:{at} 用户@本机，再打开同一个网址；或者用 wwg ctl web on 0.0.0.0:{port} 对外提供 HTTPS。"
                 );
             }
             Ok(())
@@ -1221,7 +1260,7 @@ fn web(a: &mut Args, p: &Paths) -> Outcome {
             }
             // 关掉时留着其余的设置。
             ctl::set_console(&p.state, |c| if x == "on" { *c = new } else { c.listen = None })?;
-            println!("已记下，重新启动 wwg-ctl 后生效");
+            println!("已记下，重新启动控制器后生效");
             Ok(())
         }
         "geo" => {
@@ -1238,19 +1277,19 @@ fn web(a: &mut Args, p: &Paths) -> Outcome {
                     std::fs::copy(&file, to).map_err(|e| format!("读不了 {file}：{e}"))?;
                     json!({ "cmd": "web_geo", "use": true })
                 }
-                _ => return Err("用法：wwg-ctl web geo [update [--cities] | use <文件>]".into()),
+                _ => return Err("用法：wwg ctl web geo [update [--cities] | use <文件>]".into()),
             };
             a.done()?;
             let v = &call(&p.socket, &req, |_| {})?["geo"];
             if v["installed"] != true {
-                println!("还没有地区数据库。运行 wwg-ctl web geo update 下载，或者用 wwg-ctl web geo use 指定一个 .mmdb 文件");
+                println!("还没有地区数据库。运行 wwg ctl web geo update 下载，或者用 wwg ctl web geo use 指定一个 .mmdb 文件");
                 return Ok(());
             }
             let kind = if v["cities"] == true { "有国家和城市" } else { "只有国家" };
             println!("{}，{kind}，{} 的数据", text(&v["type"]), text(&v["built_at"]).get(..10).unwrap_or(""));
             Ok(())
         }
-        _ => Err("用法：wwg-ctl web [on [地址:端口] | off | password <邮箱> | geo]".into()),
+        _ => Err("用法：wwg ctl web [on [地址:端口] | off | password <邮箱> | geo]".into()),
     }
 }
 
@@ -1307,6 +1346,23 @@ fn show(r: Reply) -> Outcome {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn roles() {
+        for (line, name, rest) in [
+            ("", "wwg", ""),
+            ("up", "wwg", "up"),
+            ("ctl", "wwg-ctl", ""),
+            ("ctl relay approve a", "wwg-ctl", "relay approve a"),
+            ("relay up", "wwg-relay", "up"),
+            ("relay status --json", "wwg-relay", "status --json"),
+            ("relay approve a", "wwg", "relay approve a"),
+            ("join ctl", "wwg", "join ctl"),
+        ] {
+            let mut a = Args { list: line.split_whitespace().map(String::from).collect() };
+            assert_eq!((Role::take(&mut a).name(), a.list.join(" ")), (name, rest.into()), "{line}");
+        }
+    }
 
     #[test]
     fn code_from_stdin() {

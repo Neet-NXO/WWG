@@ -37,10 +37,10 @@ def until(what, f, seconds=20.0, step=0.1):
 
 
 class Service:
-    """一个后台服务和操作它的命令行。"""
+    """一个后台服务和操作它的命令行。role 为空是成员，另有 ctl 和 relay。"""
 
-    def __init__(self, mesh, ns, name, exe):
-        self.mesh, self.ns, self.name, self.exe = mesh, ns, name, mesh.node / exe
+    def __init__(self, mesh, ns, name, role=""):
+        self.mesh, self.ns, self.name, self.exe = mesh, ns, name, [mesh.node / "wwg", *role.split()]
         self.dir = mesh.dir / name
         self.dir.mkdir()
         self.args = ["--state", self.dir / "state", "--socket", self.dir / "sock"]
@@ -52,17 +52,17 @@ class Service:
         self.resolv = etc / "resolv.conf"
         self.log, self.proc = self.dir / "log", None
 
-    def start(self, cmd, env=None):
+    def start(self, env=None):
         (self.dir / "sock").unlink(missing_ok=True)  # 被强制结束时会留下
         with open(self.log, "a") as f:
-            self.proc = self.ns.spawn(self.exe, cmd, *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1", **(env or {})})
+            self.proc = self.ns.spawn(*self.exe, "up", *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1", **(env or {})})
         until(f"{self.name} 启动", lambda: self.alive() and (self.dir / "sock").exists())
 
     def front(self, *cmd):
         """在前台运行 wwg listen 或 connect，返回它说准备好了之后的输出。"""
         with open(self.log, "a") as f:
             at = f.tell()
-            self.proc = self.ns.spawn(self.exe, *cmd, *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1"})
+            self.proc = self.ns.spawn(*self.exe, *cmd, *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1"})
         out = lambda: self.log.read_text()[at:]
         until(f"{self.name} 准备好", lambda: "正在前台运行" in out() or not self.alive())
         return out()
@@ -77,7 +77,7 @@ class Service:
         return self.proc.wait(10)
 
     def wwg(self, *cmd, ok=True):
-        r = subprocess.run([str(x) for x in (self.exe, *cmd, *self.args)], capture_output=True, text=True, timeout=120)
+        r = subprocess.run([str(x) for x in (*self.exe, *cmd, *self.args)], capture_output=True, text=True, timeout=120)
         if ok and r.returncode:
             raise LabError(f"{self.name}：{' '.join(map(str, cmd))}：{r.stderr.strip()}\n{self.log.read_text()[-2000:]}")
         return r.stdout.strip() if ok else r
@@ -231,12 +231,12 @@ class Mesh:
 
     def direct(self, ns, name, *cmd):
         """双端直连的一端：在前台运行 wwg listen 或 wwg connect。返回这一端和它的输出。"""
-        m = self.members[name] = Member(self, ns, name, "wwg")
+        m = self.members[name] = Member(self, ns, name)
         return m, m.front(*cmd, "--name", name)
 
     def control(self, ns, *args, tcp=0, tls=0, run=True, disk=None):
         """disk 为状态所在磁盘的大小，例如 "2m"；默认不限。"""
-        c = self.ctl = Control(self, ns, "ctl", "wwg-ctl")
+        c = self.ctl = Control(self, ns, "ctl", "ctl")
         if disk:
             self.disk = c.dir / "state"
             self.disk.mkdir()
@@ -244,16 +244,16 @@ class Mesh:
         hosts = [x for a in (*ns.ip4, *ns.ip6) for x in ("--host", a)]
         c.wwg("init", *hosts, "--tcp", tcp, "--tls", tls, *args)
         if run:
-            c.start("run")
+            c.start()
         return c
 
-    def member(self, ns, name, exe="wwg", **env):
-        m = self.members[name] = Member(self, ns, name, exe)
-        m.start("up", env)
+    def member(self, ns, name, role="", **env):
+        m = self.members[name] = Member(self, ns, name, role)
+        m.start(env)
         return m
 
-    def join(self, ns, name, *code, exe="wwg", **env):
+    def join(self, ns, name, *code, role="", **env):
         """启动并加入，默认免批准。"""
-        m = self.member(ns, name, exe, **env)
+        m = self.member(ns, name, role, **env)
         m.wwg("join", self.ctl.code(*(code or ("--auto",))), "--name", name)
         return m

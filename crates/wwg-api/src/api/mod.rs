@@ -283,7 +283,7 @@ impl Api {
         if fine {
             Ok(())
         } else {
-            Err(Fail::new(421, format!("控制台没有登记域名 {h}，请改用 IP 地址打开，或在启动 wwg-ctl 时登记它。")))
+            Err(Fail::new(421, format!("控制台没有登记域名 {h}，请改用 IP 地址打开，或用 wwg ctl web on 的 --domain 登记它。")))
         }
     }
 

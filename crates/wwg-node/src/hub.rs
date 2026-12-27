@@ -1,5 +1,5 @@
 //! 控制器和事件循环的连接：把各节点发来的请求交给控制器，执行它要做的动作，存盘。
-//! `wwg-ctl` 用它；双端直连时监听端的 `wwg` 也用它，这时本机同时是控制器和成员，两者在同一个进程里来往。
+//! `wwg ctl` 用它；双端直连的监听端也用它，这时本机同时是控制器和成员，两者在同一个进程里来往。
 use crate::api::Call;
 use crate::client::{framed, send_framed, unix};
 use crate::core::{Core, Note};

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""在真实的 systemd 里检查安装脚本：安装、组网、升级、换回旧版、备份恢复、卸载。
+"""在真实的 systemd 里检查安装脚本和 wwg upgrade：安装、组网、升级、换回旧版、备份恢复、卸载。
 
     dist/build.sh
     sudo python3 tests/install/test_install.py [安装文件目录]      # 默认 target/out
@@ -13,6 +13,9 @@ import http.server
 import json
 import os
 import platform
+import pty
+import re
+import select
 import shutil
 import signal
 import subprocess
@@ -28,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 BIN, UNITS, LIB = Path("/usr/local/bin"), Path("/etc/systemd/system"), Path("/var/lib")
 ALL = ["wwg", "wwg-ctl", "wwg-relay"]
+WWG = BIN / "wwg"
 
 
 def run(*cmd, ok=True, **kw):
@@ -55,14 +59,21 @@ def active(unit):
     return prop(unit, "ActiveState") == "active"
 
 
-def status(prog="wwg"):
-    r = run(BIN / prog, "status", "--json", ok=False)
+def ctl(*args):
+    return run(WWG, "ctl", *args).stdout
+
+
+def status(role=()):
+    r = run(WWG, *role, "status", "--json", ok=False)
     return json.loads(r.stdout) if r.returncode == 0 else {}
 
 
 def members():
     """控制器看到的成员：名称 → 是否在线。"""
-    return {m["member"]["name"]: m["member"].get("online", False) for m in json.loads(run(BIN / "wwg-ctl", "members", "--json").stdout)["members"]}
+    return {m["member"]["name"]: m["member"].get("online", False) for m in json.loads(ctl("members", "--json"))["members"]}
+
+
+RELAY = ("relay",)
 
 
 def tun():
@@ -71,9 +82,9 @@ def tun():
     return r.returncode == 0 and any(a in r.stdout for a in (status().get("me") or {}).get("addrs", []))
 
 
-def online(prog="wwg"):
+def online(role=()):
     """已加入，而且和控制器有会话。"""
-    v = status(prog)
+    v = status(role)
     return v.get("joined") and (v.get("control") or {}).get("link")
 
 
@@ -84,17 +95,26 @@ class Files:
         self.dir = Path(tmp) / name
         shutil.copytree(src, self.dir)
 
-    def change(self, libc, prog, text):
-        """把一个包里的某个程序换成脚本，并更新校验和。"""
-        name = f"wwg-linux-{platform.machine()}-{libc}"
-        with tempfile.TemporaryDirectory() as d:
-            run("tar", "-xzf", self.dir / f"{name}.tar.gz", "-C", d)
-            p = Path(d) / name / prog
-            p.write_text(text)
-            p.chmod(0o755)
-            with tarfile.open(self.dir / f"{name}.tar.gz", "w:gz") as t:
-                t.add(Path(d) / name, name)
+    def change(self, f, libcs=("gnu", "musl")):
+        """用 f 改写包里的程序：参数和结果都是文件内容。"""
+        for libc in libcs:
+            name = f"wwg-linux-{platform.machine()}-{libc}"
+            with tempfile.TemporaryDirectory() as d:
+                run("tar", "-xzf", self.dir / f"{name}.tar.gz", "-C", d)
+                p = Path(d) / name / "wwg"
+                p.write_bytes(f(p.read_bytes()))
+                (Path(d) / name / "VERSION").write_text((self.dir / "VERSION").read_text())
+                with tarfile.open(self.dir / f"{name}.tar.gz", "w:gz") as t:
+                    t.add(Path(d) / name, name)
         self.sum()
+        return self
+
+    def renumber(self, number):
+        """当成另一个版本：版本号就写在程序里，换成一样长的。"""
+        old, commit = (self.dir / "VERSION").read_text().split()
+        assert len(number) == len(old)
+        (self.dir / "VERSION").write_text(f"{number} {commit}\n")
+        return self.change(lambda b: b.replace(f"{old} (".encode(), f"{number} (".encode()).replace(f" {old}".encode(), f" {number}".encode()))
 
     def sum(self):
         out = [f"{hashlib.sha256(p.read_bytes()).hexdigest()}  {p.name}\n" for p in sorted(self.dir.iterdir()) if p.name != "SHA256SUMS"]
@@ -146,92 +166,125 @@ def main():
         assert r.returncode == 1 and "校验和不对" in r.stdout and not (BIN / "wwg").exists(), r.stdout
         clean_stage()
 
-        step("安装三个程序")
-        print(install(*ALL))
-        assert active("wwg") and active("wwg-relay")
-        for n in ALL:
-            assert prop(n, "UnitFileState") == "enabled", n
+        step("一条命令装好控制器、建立网络")
+        print(install("ctl"))
         time.sleep(2.5)
         assert not active("wwg-ctl") and prop("wwg-ctl", "NRestarts") == "0", "还没有建立网络，不应反复启动"
-
-        step("建立网络，成员和中继加入")
-        run(BIN / "wwg-ctl", "init", "--host", "127.0.0.1", "--tls", "8443")
-        run("systemctl", "start", "wwg-ctl")
-        # 服务会报告就绪，所以启动命令返回后不必再等。
-        run(BIN / "wwg-ctl", "settings")
+        out = install("ctl", "init", "--host", "127.0.0.1", "--tls", "8443")
+        print(out)
+        assert active("wwg-ctl") and "http://127.0.0.1:9180/" in out and "接下来" not in out and len(json.loads(ctl("codes", "--json"))["codes"]) == 1, "没有给出加入码和网页的网址"
         pid = prop("wwg-ctl", "MainPID")
-        uid = Path(f"/proc/{pid}").stat().st_uid
-        assert uid != 0, "控制器不应以管理员身份运行"
-        code = run(BIN / "wwg-ctl", "code", "--auto").stdout.strip()
-        print(run(BIN / "wwg", "join", "--name", "one", input=code).stdout.strip())
-        print(run(BIN / "wwg-relay", "join", "--name", "two", input=code).stdout.strip())
-        run(BIN / "wwg-ctl", "relay", "approve", "two")
-        until("成员在线", online)
-        until("虚拟网卡建好", tun)
-        until("中继在线", lambda: online("wwg-relay"))
-        ids = status()["id"], status("wwg-relay")["id"]
-        assert not status().get("warnings"), status()["warnings"]
+        assert Path(f"/proc/{pid}").stat().st_uid != 0, "控制器不应以管理员身份运行"
         with urllib.request.urlopen("http://127.0.0.1:9180/", timeout=10) as r:
             assert 'type="module"' in r.read().decode(), "安装包里没有编进网页控制台"
 
-        step("升级：不写程序名，服务重新启动，身份不变；停着的服务保持停止")
-        run("systemctl", "stop", "wwg-relay")
-        before = prop("wwg", "MainPID")
-        print(install())
-        assert prop("wwg", "MainPID") != before and not active("wwg-relay")
-        run("systemctl", "start", "wwg-relay")
-        until("成员恢复", online)
-        until("中继恢复", lambda: online("wwg-relay"))
-        assert ids == (status()["id"], status("wwg-relay")["id"])
+        step("一条命令装好成员和中继、加入网络；已有的服务不受影响")
+        code = ctl("code", "--auto").strip()
+        out = terminal(["sh", "-c", 'cat "$1" | sh -s -- --from "$2" join --name one', "sh", str(script), str(src)], [code])
+        assert "已加入网络" in out, out
+        print(out)
+        print(run("sh", script, "relay", "join", "-", "--name", "two", input=code).stdout)
+        assert prop("wwg-ctl", "MainPID") == pid, "程序没有变，不应重启控制器"
+        for n in ALL:
+            assert prop(n, "UnitFileState") == "enabled", n
+        ctl("relay", "approve", "two")
+        until("成员在线", online)
+        until("虚拟网卡建好", tun)
+        until("中继在线", lambda: online(RELAY))
+        ids = status()["id"], status(RELAY)["id"]
+        assert not status().get("warnings"), status()["warnings"]
+        assert "没有改动" in install() and prop("wwg-ctl", "MainPID") == pid
         clean_stage()
 
-        step("新版本启动不了：换回原来的版本，返回 1")
-        broken = Files(src, tmp, "broken")
-        for libc in ("gnu", "musl"):
-            broken.change(libc, "wwg", '#!/bin/sh\n[ "$1" = help ]\n')
-        old = (BIN / "wwg").read_bytes()
-        r = run("sh", script, "--from", broken.dir, "wwg", ok=False)
+        def pids():
+            return {n: prop(n, "MainPID") for n in ("wwg", "wwg-ctl")}
+
+        def version():
+            return run(WWG, "--version").stdout.split()[1]
+
+        step("wwg upgrade：只看版本，再升级；停着的服务保持停止，身份不变")
+        first = version()
+        new = Files(src, tmp, "new").renumber("9.8.7")
+        run("systemctl", "stop", "wwg-relay")
+        before = pids()
+        out = run(WWG, "upgrade", "--check", "--from", new.dir).stdout
+        assert "可以换成 9.8.7" in out and version() == first and pids() == before, out
+        # 像 GitHub 那样摆放：最新的版本，和按版本号的下载地址。运行的脚本与编译在程序里的只差一个网址。
+        site = Path(tmp) / "site"
+        (site / "latest/download").mkdir(parents=True)
+        shutil.copy(new.dir / "VERSION", site / "latest/download")
+        shutil.copytree(new.dir, site / "download/v9.8.7")
+        shutil.copytree(src, site / f"download/v{first}")
+        with web(site) as url:
+            text = re.sub("(?m)^RELEASES=.*", f"RELEASES={url}", script.read_text())
+
+            def upgrade(*args):
+                out = run("sh", "-c", text, "wwg upgrade", "--upgrade", *args).stdout
+                print(out)
+                return out
+
+            upgrade()
+            now = pids()
+            assert version() == "9.8.7" and all(now[n] not in (before[n], "0") for n in now) and not active("wwg-relay")
+            assert "已经是最新版本" in upgrade() and pids() == now
+            shutil.copy(src / "VERSION", site / "latest/download")
+            assert "没有改动" in upgrade() and version() == "9.8.7", "不应自己换成更旧的"
+            upgrade("--version", first)
+            assert version() == first
+        run("systemctl", "start", "wwg-relay")
+        until("成员恢复", online)
+        until("中继恢复", lambda: online(RELAY))
+        assert ids == (status()["id"], status(RELAY)["id"])
+        clean_stage()
+
+        step("新版本里只有成员启动不了：全部换回原来的版本，返回 1")
+        shutil.copy(WWG, "/usr/local/lib/wwg-test")
+        broken = Files(src, tmp, "broken").change(lambda _: b'#!/bin/sh\n[ "$1" = up ] || exec /usr/local/lib/wwg-test "$@"\n')
+        (broken.dir / "VERSION").write_text("9.9.9 broken\n")
+        old = WWG.read_bytes()
+        r = run(WWG, "upgrade", "--from", broken.dir, ok=False)
         print(r.stdout)
-        assert r.returncode == 1 and "已换回" in r.stdout and (BIN / "wwg").read_bytes() == old
+        assert r.returncode == 1 and "已换回" in r.stdout and WWG.read_bytes() == old
+        assert all(active(n) for n in ALL)
         until("成员恢复", online)
         clean_stage()
 
         step("从网址下载；glibc 版运行不了时改用 musl 版")
-        old_os = Files(src, tmp, "old-os")
-        old_os.change("gnu", "wwg", "#!/bin/sh\nexit 1\n")
+        old_os = Files(src, tmp, "old-os").change(lambda _: b"#!/bin/sh\nexit 1\n", ["gnu"])
         with web(old_os.dir) as url:
-            print(run("sh", "-s", "--", "--from", url, "wwg", input=script.read_text()).stdout)
+            print(run("sh", "-s", "--", "--from", url, input=script.read_text()).stdout)
         with tarfile.open(src / f"wwg-linux-{platform.machine()}-musl.tar.gz") as t:
             musl = t.extractfile(f"wwg-linux-{platform.machine()}-musl/wwg").read()
-        assert (BIN / "wwg").read_bytes() == musl
+        assert WWG.read_bytes() == musl
         until("成员恢复", online)
 
         step("换文件之后登录断开：脚本仍会做完")
-        before = prop("wwg", "MainPID")
-        p = subprocess.Popen(["sh", str(script), "wwg"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        before = pids()
+        p = subprocess.Popen([WWG, "upgrade", "--from", new.dir], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
         until("开始换文件", lambda: list(BIN.glob(".wwg-install.*/old-wwg")) or p.poll() is not None)
         p.stdout.close()
         with contextlib.suppress(ProcessLookupError):
             os.killpg(p.pid, signal.SIGHUP)
-        assert p.wait(60) == 0 and prop("wwg", "MainPID") not in (before, "0")
+        now = p.wait(60), pids()
+        assert now[0] == 0 and version() == "9.8.7" and all(now[1][n] not in (before[n], "0") for n in before), now
         until("成员恢复", online)
         clean_stage()
 
         step("备份控制器，卸载后从备份恢复")
         backup = Path(tmp) / "backup.tar.gz"
         run("tar", "-czhf", backup, "--owner=0", "--group=0", "-C", LIB, "wwg-ctl")
-        print(install("--uninstall", "wwg-ctl"))
-        assert not (BIN / "wwg-ctl").exists() and (LIB / "wwg-ctl/site.json").exists()
+        print(install("--uninstall", "ctl"))
+        assert not (UNITS / "wwg-ctl.service").exists() and active("wwg") and (LIB / "wwg-ctl/site.json").exists()
         shutil.rmtree((LIB / "wwg-ctl").resolve())
         (LIB / "wwg-ctl").unlink(missing_ok=True)
-        install("wwg-ctl")
+        install("ctl")
         run("tar", "-xzf", backup, "-C", LIB)
         run("systemctl", "start", "wwg-ctl")
         assert set(members()) == {"one", "two"}, members()
         until("成员重新连上控制器", lambda: all(members().values()), 60)
 
         step("由 systemd 转交只有管理员能读的证书")
-        # Docker 容器里的 systemd 往往做不到，与 WWG 无关；自动构建用的是真的机器，不能跳过。
+        # Docker 容器里的 systemd 往往做不到，与 WWG 无关；在真的机器上设 CI=1，就不跳过。
         probe = run("systemd-run", "-q", "--wait", "--pipe", "-p", "DynamicUser=yes", "-p", f"LoadCredential=k:{script}",
                     "sh", "-c", 'cat "$CREDENTIALS_DIRECTORY/k"', ok=False)
         if probe.returncode == 0 or os.environ.get("CI"):
@@ -242,16 +295,24 @@ def main():
         step("卸载：还原网络，保留身份")
         print(install("--uninstall"))
         for n in ALL:
-            assert not (BIN / n).exists() and not (UNITS / f"{n}.service").exists() and (LIB / n).exists(), n
+            assert not (UNITS / f"{n}.service").exists() and (LIB / n).exists(), n
+        assert not WWG.exists()
         assert not Path("/sys/class/net/wwg0").exists(), "网卡还在"
 
         step("重新安装后仍是原来的成员，然后连身份一起删除")
-        install("wwg", "wwg-relay")
-        assert ids == (status()["id"], status("wwg-relay")["id"])
-        print(install("--purge", *ALL))
+        install("member", "relay")
+        assert ids == (status()["id"], status(RELAY)["id"])
+        print(install("--purge"))
         assert not (LIB / "wwg").exists() and not (LIB / "wwg-relay").exists()
         assert not (LIB / "private/wwg-relay").exists() and (LIB / "wwg-ctl/site.json").exists(), "控制器的私钥不该自动删除"
+        assert not WWG.exists()
         clean_stage()
+
+        step("第一次在终端里运行：问清楚用途，照回答设置双端直连")
+        out = terminal(["sh", str(script)], ["3", "127.0.0.1"])
+        print(out)
+        assert "这台机器用来做什么" in out and active("wwg") and status()["me"], out
+        print(install("--purge"))
         step("全部通过")
     except BaseException:
         traceback.print_exc()
@@ -262,8 +323,25 @@ def main():
     finally:
         for n in ALL:
             run("systemctl", "disable", "--now", n, ok=False)
+        Path("/usr/local/lib/wwg-test").unlink(missing_ok=True)
         shutil.rmtree(tmp, ignore_errors=True)
     return 0
+
+
+def terminal(cmd, answers):
+    """在一个终端里运行，出现问题时依次回答。"""
+    pid, fd = pty.fork()
+    if pid == 0:
+        os.execvp(cmd[0], cmd)
+    out = b""
+    with contextlib.suppress(OSError):  # 对方结束后，读终端会报错
+        while select.select([fd], [], [], 60)[0] and (got := os.read(fd, 4096)):
+            out += got
+            if answers and out.endswith("：".encode()):
+                os.write(fd, answers.pop(0).encode() + b"\n")
+    os.close(fd)  # 还没有结束的，会因为终端关闭而退出，返回值不是 0
+    assert os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1]) == 0, out.decode()
+    return out.decode()
 
 
 def certificate(tmp):
@@ -282,7 +360,7 @@ def certificate(tmp):
         (drop / "override.conf").write_text(f"[Service]\nLoadCredential=cert.pem:{keys}/cert.pem\nLoadCredential=key.pem:{keys}/key.pem\n")
         run("systemctl", "daemon-reload")
         at = "/run/credentials/wwg-ctl.service"
-        run(BIN / "wwg-ctl", "init", "--host", "127.0.0.1", "--tls", "8444", "--cert", f"{at}/cert.pem", "--key", f"{at}/key.pem")
+        run(WWG, "ctl", "init", "--host", "127.0.0.1", "--tls", "8444", "--cert", f"{at}/cert.pem", "--key", f"{at}/key.pem")
         run("systemctl", "start", "wwg-ctl")
         shown = run("openssl", "s_client", "-connect", "127.0.0.1:8444", "-servername", "vpn.example.test", ok=False, stdin=subprocess.DEVNULL).stdout
         assert "CN = vpn.example.test" in shown or "CN=vpn.example.test" in shown, shown

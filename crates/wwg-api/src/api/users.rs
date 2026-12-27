@@ -118,7 +118,7 @@ impl Api {
         self.guard.check(req.ip(), "setup", now)?;
         if !same(s.setup_code.trim().as_bytes(), self.setup_code.as_bytes()) {
             self.guard.failed(req.ip(), "setup", now);
-            return Err(Fail::denied("建立码不对。请在服务器上运行 wwg-ctl web 查看。"));
+            return Err(Fail::denied("建立码不对。请在服务器上运行 wwg ctl web 查看。"));
         }
         let mail = email(&s.email)?;
         long_enough(&s.password)?;

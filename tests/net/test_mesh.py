@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""用正式程序组网的端到端检查。需要 root 和编译好的 wwg、wwg-ctl、wwg-relay、wwg-sim：
+"""用正式程序组网的端到端检查。需要 root 和编译好的 wwg、wwg-sim：
 
     cargo build --release && tests/net/test_mesh.py [-j 同时跑几项] [名称 …]
 
@@ -291,12 +291,12 @@ def direct(say, lab, net, m):
     was, back = (a.addr(), b.addr()), []
     for sig in (15, 9):
         a.stop(sig)
-        a.start("up")
+        a.start()
         t = time.monotonic()
         until("监听端回来之后又通了", lambda: b.ping(was[0], count=1, wait=1)[0], 40)
         back.append(time.monotonic() - t)
     b.stop()
-    b.start("up")
+    b.start()
     b.reach(a)
     eq((a.addr(), b.addr()), was, "重启之后的地址")
     # 宣告的内网不必批准，用的一方选了就能用
@@ -363,7 +363,7 @@ def idle(say, lab, net, m):
     """空闲时不占处理器：没有加入的、等待批准的、被移出的、已加入的，控制器、中继，以及刚跑过满速的双端直连。"""
     c = m.control(net.site("ctl").hosts[0], tcp=8443)
     sites = {n: net.site(n, nat=3).hosts[0] for n in ("new", "wait", "out", "left", "a", "b")}
-    m.join(net.site("r").hosts[0], "r", exe="wwg-relay")
+    m.join(net.site("r").hosts[0], "r", role="relay")
     a, b, out, left = (m.join(sites[n], n) for n in ("a", "b", "out", "left"))
     m.member(sites["new"], "new")
     m.member(sites["wait"], "wait").wwg("join", c.code(), "--name", "wait")
@@ -561,7 +561,7 @@ def exit_table(say, lab, net, m):
     # 几千个网段，例如按国家分流。
     many = "\n".join(f"{20 + i // 256}.{i % 256}.0.0/16" for i in range(5000))
     t = time.monotonic()
-    r = subprocess.run([str(v) for v in (a.exe, "exit", "add", "-", "--via", "direct", *a.args)], input=many, capture_output=True, text=True)
+    r = subprocess.run([str(v) for v in (*a.exe, "exit", "add", "-", "--via", "direct", *a.args)], input=many, capture_output=True, text=True)
     check(r.returncode == 0 and "5000 个网段  直连" in a.wwg("exit"), r.stderr + a.wwg("exit"))
     took = time.monotonic() - t
     eq(seen(), away("x", "x", "x"), "加入 5,000 个网段之后")
@@ -599,7 +599,7 @@ def public_ip(say, lab, net, m, tap=False):
     if tap:
         a.wwg("set", "tap=true")
         a.stop()
-        a.start("up")
+        a.start()
     a.wwg("connect", code_in(out), "--name", "a")
     a.reach(r)
     serve = {v6: Echo(a.ns, 8080, v6) for v6 in fam}
@@ -652,20 +652,20 @@ def public_ip(say, lab, net, m, tap=False):
         r.stop(sig)
         if sig == 15:
             eq(state(), was, "正常停下后远端的网络")
-        r.start("up")
+        r.start()
         until("远端回来之后又通了", lambda: ask(webs, (ips[False][0], 8080), 0.5), 40)
     r.stop(9)
     a.stop()
-    a.start("up")  # 另一个命名空间里的实例启动时，不能把远端的记录当作没用的删掉
-    host.run(r.exe, "clean", *r.args)
+    a.start()  # 另一个命名空间里的实例启动时，不能把远端的记录当作没用的删掉
+    host.run(*r.exe, "clean", *r.args)
     eq(state(), was, "强制结束并清理后远端的网络")
-    r.start("up")
+    r.start()
     until("又通了", lambda: ask(webs, (ips[False][0], 8080), 0.5), 40)
     # 本机重启
     a.stop()
     eq(ask(a.ns, web[False].at), sa.public4, "本机停下后")
     check(every[0] not in a.ns.run("ip", "addr"), "地址应已从本机去掉")
-    a.start("up")
+    a.start()
     until("本机回来之后又通了", lambda: ask(a.ns, web[False].at, 0.5, every[0]) == every[0], 40)
     r.wwg("offer", "off")
     until("不再借出", lambda: ask(webs, (ips[False][0], 8081), 0.5))
@@ -809,7 +809,7 @@ def no_udp(say, lab, net, m):
     say(f"入网 {took:.1f} s，首次连通 {first:.1f} s，走 {a.path(b)['kind']}，控制器走 {a.status()['control']['link']['paths'][0]['kind']}")
     b.wwg("carrier", "allow", "tcp,tls")
     b.stop()
-    b.start("up")
+    b.start()
     a.reach(b)
     check(all(p["kind"] != "udp" for p in b.status()["control"]["link"]["paths"]), "设为不用 UDP 后仍有 UDP 路径")
 
@@ -851,10 +851,10 @@ def restart(say, lab, net, m):
     c.stop()
     time.sleep(1)
     eq(a.ping(b, 10, 0.1)[0], 10, "控制器停机时，已有的连接应照常工作")
-    c.start("run")
+    c.start()
     until("重新连上控制器", lambda: a.status()["control"]["link"] and b.status()["control"]["link"], 30)
     b.stop(9)
-    b.start("up")
+    b.start()
     t = a.reach(b)
     say(f"对端被强制结束后重启，{t:.1f} s 恢复；内存 {a.usage()[0] >> 10} MB")
     a.stop()
@@ -914,7 +914,7 @@ def tap(say, lab, net, m):
     for x in (a, b):
         x.wwg("set", "tap=true")
         x.stop()
-        x.start("up")
+        x.start()
         x.wwg("join", m.ctl.code("--auto"), "--name", x.name)
     a.reach(b)
     eq(a.ping(b, 20, 0.05)[0], 20, "ping 个数")
@@ -925,7 +925,7 @@ def tap(say, lab, net, m):
 def relays(say, lab, net, m):
     """独立中继：控制器不中继时，双方经它通信。"""
     c = m.control(net.site("ctl").hosts[0], "--no-relay")
-    r = m.join(net.site("r").hosts[0], "r", exe="wwg-relay")
+    r = m.join(net.site("r").hosts[0], "r", role="relay")
     a = m.join(net.site("a", nat=4).hosts[0], "a")
     b = m.join(net.site("b", nat=4).hosts[0], "b")
     until("宣告中继", lambda: "r " in c.wwg("pending"))
@@ -945,7 +945,7 @@ mesh(relays, v6=False)  # 有 IPv6 时会改走直连
 def relay_late(say, lab, net, m):
     """已经在找路时中继才批准：立即用上，不等这次握手超时。"""
     c = m.control(net.site("ctl").hosts[0], "--no-relay")
-    m.join(net.site("r").hosts[0], "r", exe="wwg-relay")
+    m.join(net.site("r").hosts[0], "r", role="relay")
     a = m.join(net.site("a", nat=4).hosts[0], "a")
     b = m.join(net.site("b", nat=4).hosts[0], "b")
     until("宣告中继", lambda: "r " in c.wwg("pending"))
@@ -1003,7 +1003,7 @@ def console(say, lab, net, m):
     until("有策略的恢复连通", lambda: b.ping(d, count=1, wait=1)[0])
     check(not a.peer("b") and not a.peer("d"), "没有策略的成员也看得见")
     b.stop()
-    b.start("run")
+    b.start()
     until("重启之后仍按策略", lambda: b.ping(d, count=1, wait=1)[0] and not b.peer("a"))
     web("PUT", f"/policies/{policy['id']}", {"name": "Default", "enabled": True, "rules": [{**rule, "sources": [everyone], "destinations": [everyone]}]})
     b.reach(a, 20)
@@ -1017,7 +1017,7 @@ def console(say, lab, net, m):
     until("被移除的一方知道", lambda: not b.status()["joined"])
     # 重启之后，登录和成员都在；改密码以后，原来的登录作废
     c.stop()
-    c.start("run")
+    c.start()
     until("重启之后又连上", lambda: web.peer("a")["connected"], 30)
     new = c.wwg("web", "password", "admin@example.com").split("：")[1].split()[0]
     eq(web("GET", "/peers", ok=False)[0], 401, "改密码之后原来的登录")
@@ -1295,7 +1295,7 @@ def console_certs(say, lab, net, m):
 
     # 换了控制器进程，随机数也换了：设备重新证明，这期间不断开。
     c.stop()
-    c.start("run")
+    c.start()
     until("设备连回控制器", lambda: web.peer("a")["connected"], 60)
     got = a.ping(b, count=50, interval=0.2, wait=1)[0]
     check(got == 50, f"重启控制器以后断过：50 个只收到 {got} 个")
@@ -1330,7 +1330,7 @@ def console_notify(say, lab, net, m):
     for x in names[:3]:
         web("POST", "/groups", {"name": x})
     c.stop()
-    c.start("run")
+    c.start()
     until("控制台回来了", lambda: web.peer("a"))
     for x in names[3:]:
         web("POST", "/groups", {"name": x})
@@ -1497,10 +1497,10 @@ def console_dns(say, lab, net, m):
     a.stop()
     eq(servers(a), [near.at], "停下之后还原")
     # 二层模式下，那个虚拟的服务器也有自己的 MAC
-    a.start("up")
+    a.start()
     a.wwg("set", "tap=true")
     a.stop()
-    a.start("up")
+    a.start()
     until("二层模式", lambda: getent(a, "b") == {b.addr()})
     eq((getent(a, "git.corp.example"), getent(a, "www.example.com")), ({"10.77.0.9"}, {"192.0.2.1"}), "二层模式下")
     eq(lookup(a.ns, at, "big.example.com", tcp=True), ({"192.0.2.1"}, False), "二层模式下用 TCP 查询")
@@ -1533,7 +1533,7 @@ def console_paths(say, lab, net, m):
     t = time.monotonic()
     until("换到另一台", lambda: via() == "g2")
     moved = time.monotonic() - t
-    g1.start("up")
+    g1.start()
     t = time.monotonic()
     until("回来之后换回去", lambda: via() == "g1", 50)
     back = time.monotonic() - t
@@ -1701,7 +1701,7 @@ def console_names(say, lab, net, m):
     eq(lookup(a.ns, servers(a)[0], "shop.corp.example", tcp=True), ({at}, False), "用 TCP 查询")
     # 转发的设备重启之后不记得解析过什么，本机会再问一遍
     b.stop()
-    b.start("up")
+    b.start()
     t = time.monotonic()
     until("重启之后又能连", lambda: ask(a.ns, (at, 80), 0.5))
     again = time.monotonic() - t

@@ -18,7 +18,7 @@ WWG_API=http://127.0.0.1:8080 WWG_EMAIL=admin@example.com WWG_PASSWORD=… npm r
 
 ## 约定
 
-**静态文件**：`web/dist` 编进 `wwg-ctl`。不以 `/api/` 开头、又找不到文件的 `GET` 请求一律返回 `index.html`（状态码 200），页面自己处理路径。`/assets/` 下的文件名带内容摘要，可以发 `Cache-Control: public, max-age=31536000, immutable`；`index.html` 发 `no-cache`。
+**静态文件**：`web/dist` 编进 `wwg` 程序。不以 `/api/` 开头、又找不到文件的 `GET` 请求一律返回 `index.html`（状态码 200），页面自己处理路径。`/assets/` 下的文件名带内容摘要，可以发 `Cache-Control: public, max-age=31536000, immutable`；`index.html` 发 `no-cache`。
 
 **响应头**：页面不含内联脚本和内联样式表，不访问其他站点，可以用最严格的策略：
 
@@ -82,7 +82,7 @@ Referrer-Policy: no-referrer
 
 页面启动时先取 `GET /api/instance`。`setup_required` 为真时显示建立管理员的页面，提交到 `POST /api/setup`（不带 `create_pat`），成功后页面接着调用 `/api/wwg/login`。
 
-`/api/instance` 另给 `"setup_code_required": true`，`POST /api/setup` 多带一个 `setup_code`，就是页面上的“建立码”。从本机打开也要填，因为同一台服务器上的其他用户和隧道内的成员都连得到控制台，不能让他们抢先成为所有者。建立码在服务器上运行 `wwg-ctl web` 查看。它给出的网址是 `/setup#code=XXXXXXXXXX`，页面从 `#` 后面取出来填好，随即从地址栏去掉。
+`/api/instance` 另给 `"setup_code_required": true`，`POST /api/setup` 多带一个 `setup_code`，就是页面上的“建立码”。从本机打开也要填，因为同一台服务器上的其他用户和隧道内的成员都连得到控制台，不能让他们抢先成为所有者。建立码在服务器上运行 `wwg ctl web` 查看。它给出的网址是 `/setup#code=XXXXXXXXXX`，页面从 `#` 后面取出来填好，随即从地址栏去掉。
 
 新密码至少 8 个字符，要有数字、大写字母和符号，与 NetBird 相同。
 

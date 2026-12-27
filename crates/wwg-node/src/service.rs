@@ -179,6 +179,7 @@ pub mod windows {
 
     /// 把程序复制到 Program Files 并登记为开机启动的服务。
     /// 服务以系统身份运行，留在普通用户可写的目录里，就等于让任何程序都能替换它。
+    /// 每种角色各放一份：正在运行的程序换不掉，合用一份就要把几个服务都停下。
     pub fn install(name: &str, args: &[String]) -> Result<PathBuf, String> {
         let sys = |e: Error| format!("安装服务失败：{}", why(e));
         let m = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT | ServiceManagerAccess::CREATE_SERVICE).map_err(sys)?;
@@ -206,7 +207,7 @@ pub mod windows {
             start_type: ServiceStartType::AutoStart,
             error_control: ServiceErrorControl::Normal,
             executable_path: exe.clone(),
-            launch_arguments: ["service", "run"].map(OsString::from).into_iter().chain(args.iter().map(OsString::from)).collect(),
+            launch_arguments: args.iter().map(OsString::from).collect(),
             dependencies: ["Nsi", "Tcpip"].map(|x| ServiceDependency::Service(x.into())).to_vec(),
             account_name: None,
             account_password: None,

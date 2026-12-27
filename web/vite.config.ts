@@ -1,6 +1,6 @@
 import { defineConfig } from 'vite';
 
-// 开发时把接口转给模拟服务，或者用 WWG_API 指向真实的 wwg-ctl。
+// 开发时把接口转给模拟服务，或者用 WWG_API 指向真实的控制器。
 const api = process.env.WWG_API ?? 'http://127.0.0.1:8088';
 
 export default defineConfig({

@@ -3,13 +3,13 @@ Description=WWG 控制器和默认中继
 Wants=network-online.target
 After=network-online.target
 StartLimitIntervalSec=0
-# 还没有用 wwg-ctl init 建立网络时不启动，否则会每秒失败一次。
+# 还没有用 wwg ctl init 建立网络时不启动，否则会每秒失败一次。
 ConditionPathExists=/var/lib/wwg-ctl/site.json
 
 [Service]
 # 本机接口和端口都打开以后才算启动完成，所以 systemctl start 返回后马上就能用命令。
 Type=notify
-ExecStart=/usr/local/bin/wwg-ctl run
+ExecStart=/usr/local/bin/wwg ctl up
 Restart=always
 RestartSec=1
 # 每条 TCP、TLS 承载占一个描述符。

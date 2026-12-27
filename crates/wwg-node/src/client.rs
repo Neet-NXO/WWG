@@ -1395,7 +1395,7 @@ impl Node {
                     Err(e) => h.fail(e),
                 },
                 None if serde_json::from_value::<wwg_control::Command>(r).is_ok() => {
-                    c.fail("本机不是监听端，这条命令要在监听端运行；用控制器的网络请用 wwg-ctl")
+                    c.fail("本机不是监听端，这条命令要在监听端运行；用控制器的网络请用 wwg ctl")
                 }
                 None => c.fail("不认识的命令"),
             },
