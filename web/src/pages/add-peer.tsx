@@ -5,23 +5,51 @@ import type { SetupKey } from '../api/types.ts';
 import { clock } from '../lib/format.ts';
 import { createGroup, useGroups, useSession } from '../session.tsx';
 import { Button, Dialog, Secret } from '../ui/core.tsx';
+import { PaneTabs } from '../ui/fold.tsx';
 import { FormDialog, PickField, SegmentedField } from '../ui/form.tsx';
+import { QrCode } from '../ui/qr.tsx';
 import { tr } from '../lib/i18n.ts';
 
 /** 加入密钥只显示这一次，同时说明在设备上怎样用。 */
 export function JoinSteps({ code }: { code: string }) {
+  const [on, setOn] = useState<'computer' | 'android'>('computer');
   return (
-    <ol class="steps">
-      <li>{tr('add_peer.install_wwg_on_that_device_its')}</li>
-      <li>
-        {tr('add_peer.run_this_command_replacing_laptop')}
-        <Secret text="sudo wwg join --name laptop" />
-      </li>
-      <li>
-        {tr('add_peer.paste_this_setup_key_when_asked_it')}
-        <Secret text={code} label={tr('add_peer.copy_setup_key')} />
-      </li>
-    </ol>
+    <>
+      <PaneTabs
+        label={tr('add_peer.which_kind_of_device')}
+        value={on}
+        onChange={setOn}
+        items={[
+          { id: 'computer', label: tr('add_peer.computer_or_server') },
+          { id: 'android', label: tr('add_peer.android_phone') },
+        ]}
+      />
+      {on === 'computer' ? (
+        <ol class="steps">
+          <li>{tr('add_peer.install_wwg_on_that_device_its')}</li>
+          <li>
+            {tr('add_peer.run_this_command_replacing_laptop')}
+            <Secret text="sudo wwg join --name laptop" />
+          </li>
+          <li>
+            {tr('add_peer.paste_this_setup_key_when_asked_it')}
+            <Secret text={code} label={tr('add_peer.copy_setup_key')} />
+          </li>
+        </ol>
+      ) : (
+        <ol class="steps">
+          <li>{tr('add_peer.install_the_wwg_app_and_open_it')}</li>
+          <li>
+            {tr('add_peer.tap_scan_and_point_it_at_this_code')}
+            <QrCode text={code} label={tr('add_peer.setup_key_qr_code')} />
+          </li>
+          <li>
+            {tr('add_peer.cant_scan_paste_this_setup_key')}
+            <Secret text={code} label={tr('add_peer.copy_setup_key')} />
+          </li>
+        </ol>
+      )}
+    </>
   );
 }
 

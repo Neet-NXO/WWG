@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources xmlns:tools="http://schemas.android.com/tools" tools:ignore="Typos,PluralsCandidate">
+    <string name="app_name" translatable="false">WWG</string>
+    <!-- 连接、通知、快捷开关 -->
+    <string name="channel">Connection</string>
+    <string name="running">WWG is on</string>
+    <string name="turn_off">Turn off</string>
+    <!-- 底部三页 -->
+    <string name="tab_link">Connection</string>
+    <string name="tab_devices">Devices</string>
+    <string name="tab_settings">Settings</string>
+    <!-- 加入网络 -->
+    <string name="join_title">Join a network</string>
+    <string name="join_where">In the console, choose “Add device”, then “Android phone”. Scan the QR code there, or copy the setup key and paste it here.</string>
+    <string name="join_code">Join code</string>
+    <string name="join_paste">Paste</string>
+    <string name="join_scan">Scan</string>
+    <string name="join_name">Device name</string>
+    <string name="join_name_hint">Letters, digits and hyphens</string>
+    <string name="join_go">Join</string>
+    <string name="join_not_code">This isn’t a join code. It starts with wwg1-</string>
+    <string name="need_vpn">WWG can’t connect without VPN permission.</string>
+    <string name="cancel">Cancel</string>
+    <!-- 连接 -->
+    <string name="off">Off</string>
+    <string name="starting">Starting</string>
+    <string name="connect">Connect</string>
+    <string name="disconnect">Disconnect</string>
+    <string name="sent">Sent</string>
+    <string name="received">Received</string>
+    <string name="copied">Copied</string>
+    <string name="exit">Exit node</string>
+    <string name="exit_none">None</string>
+    <string name="exit_by_network">As the network assigns</string>
+    <string name="exit_by_network_none">As the network assigns (none now)</string>
+    <string name="exit_auto">Choose automatically</string>
+    <string name="exit_down">%1$s is offline, internet access is paused</string>
+    <string name="exit_hint">Internet traffic goes through this device, including DNS lookups.</string>
+    <string name="exit_empty">No device in this network offers to be an exit node.</string>
+    <string name="lans">Private networks</string>
+    <string name="lans_used">%1$d of %2$d in use</string>
+    <string name="lans_none">None</string>
+    <string name="lans_empty">No device shares a private network with you yet.</string>
+    <string name="via">via %1$s</string>
+    <string name="offline">Offline</string>
+    <string name="notes">Notices</string>
+    <!-- 设备 -->
+    <string name="devices_online">%1$d of %2$d online</string>
+    <string name="devices_empty">You’re the only device in this network.</string>
+    <string name="devices_off">Connect to see the other devices.</string>
+    <string name="find">Find by name or address</string>
+    <string name="direct">Direct</string>
+    <string name="relay">Relay</string>
+    <string name="idle">Not in use</string>
+    <string name="path">Path</string>
+    <string name="latency">Latency</string>
+    <string name="loss">Raw loss</string>
+    <string name="residual">After FEC</string>
+    <string name="encryption">Encryption</string>
+    <string name="shares">Shares</string>
+    <string name="test">Speed test</string>
+    <string name="test_idle">Measuring latency</string>
+    <string name="test_up">Sending</string>
+    <string name="test_down">Receiving</string>
+    <string name="test_cost">Runs for about 20 seconds at full speed and uses mobile data.</string>
+    <string name="test_stop">Stop</string>
+    <!-- 设置 -->
+    <string name="use_dns">Use the network’s DNS</string>
+    <string name="use_dns_hint">Lets you reach devices by name</string>
+    <string name="local">Reach local devices directly</string>
+    <string name="local_hint">Printers and TVs keep working while you use an exit node</string>
+    <string name="fallback">Go direct if the exit node fails</string>
+    <string name="fallback_hint">Websites will see your real IP address then</string>
+    <string name="advanced">Advanced</string>
+    <string name="fec">Repair lost packets</string>
+    <string name="fec_hint">Sends extra data when the path is lossy</string>
+    <string name="portmap">Open a port on the router</string>
+    <string name="portmap_hint">Makes direct paths more likely on Wi‑Fi</string>
+    <string name="remote_test">Speed tests from the console</string>
+    <string name="remote_jobs">Diagnostics from the console</string>
+    <string name="always_on">Always-on VPN</string>
+    <string name="always_on_hint">Turn it on in system settings to reconnect automatically</string>
+    <string name="language">Language</string>
+    <string name="language_name">English</string>
+    <string name="debug">Share diagnostics</string>
+    <string name="debug_hint">Status, settings, logs and crash records. Never includes private keys.</string>
+    <string name="debug_busy">Collecting…</string>
+    <string name="debug_off">Not connected: only system details and crash records.</string>
+    <string name="leave">Leave this network</string>
+    <string name="leave_sure">You’ll need a new join code to come back.</string>
+    <!-- 节点给出的说明，对照见 Say.kt -->
+    <string name="s_connected">Connected</string>
+    <string name="s_connecting">Connecting to the controller</string>
+    <string name="s_contacting">Contacting the controller</string>
+    <string name="s_waiting">Waiting for the controller</string>
+    <string name="s_lost">Lost the controller, reconnecting</string>
+    <string name="s_silent">No answer from the controller. Check your internet connection, and that this phone’s clock is right.</string>
+    <string name="s_pending">Waiting for an administrator to approve this device</string>
+    <string name="s_denied">Couldn’t join: %1$s</string>
+    <string name="s_removed">Removed from the network: %1$s</string>
+    <string name="s_later">Can’t join yet, will try again: %1$s</string>
+    <string name="s_stale">Member list expired, waiting for the controller</string>
+    <string name="s_none">Not in a network</string>
+    <string name="r_code_void">the join code was revoked</string>
+    <string name="r_code_expired">the join code has expired</string>
+    <string name="r_code_used">the join code has no uses left</string>
+    <string name="r_code_torn">the join code is incomplete or mistyped. Copy it again</string>
+    <string name="r_code_new">this join code needs a newer version of WWG</string>
+    <string name="r_kicked">an administrator removed this device</string>
+    <string name="r_gone">this device is no longer a member</string>
+    <string name="r_unproven">this device’s identity couldn’t be verified</string>
+    <string name="r_full">the controller can’t take new devices right now</string>
+    <string name="r_queue">too many devices are joining at once</string>
+    <string name="r_no_path">Can’t reach this device right now</string>
+    <string name="r_dialing">Not connected to it yet. Try again shortly.</string>
+    <string name="r_testing">A test with this device is already running</string>
+    <string name="r_gathering">Diagnostics are already being collected</string>
+    <string name="failed">Something went wrong</string>
+</resources>

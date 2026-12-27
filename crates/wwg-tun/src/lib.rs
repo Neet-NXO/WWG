@@ -9,6 +9,8 @@ pub mod net;
 pub mod offload;
 #[cfg(unix)]
 mod plain;
+#[cfg(any(target_os = "android", target_os = "ios", test))]
+mod plan;
 
 #[cfg(target_os = "linux")]
 mod linux;
@@ -30,6 +32,8 @@ use windows as sys;
 #[cfg(unix)]
 pub use addrs::addresses;
 pub use net::{Exit, Forward, Host, NetConf};
+#[cfg(any(target_os = "android", target_os = "ios"))]
+pub use plan::Plan;
 use std::io;
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use sys::on_change;

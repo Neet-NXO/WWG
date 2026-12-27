@@ -299,11 +299,13 @@ impl Poller {
     /// 等到有事件或超时，把就绪的套接字追加到 out。返回 true 表示可能还有没列出的。
     pub fn wait(&mut self, timeout: f64, out: &mut Vec<Ready>) -> bool {
         let t = timeout.max(0.0); // NaN 也当作 0
-        let span = timespec(t);
-        let p = if t >= 1e9 { std::ptr::null() } else { &raw const span };
-        // 只有忙的时候才等得这么短，要准时；久的让系统合并，省电。没用上的留在里面，最多多醒一次。
+        // 只有忙的时候才等得这么短，要准时；久的让系统合并，省电。先来了别的事件时它留在里面，最多多醒一次。
+        let short = t > 1e-5 && t < 0.02;
         let strict = [alarm(t)];
-        let list = if t > 1e-5 && t < 0.02 { &strict[..] } else { &[] };
+        let list = if short { &strict[..] } else { &[] };
+        // 有定时事件时，普通的时限只防万一，要晚一些：两个一起到的话，没取走的那个会让下一次等待马上返回。
+        let span = timespec(if short { t + 0.05 } else { t });
+        let p = if t >= 1e9 { std::ptr::null() } else { &raw const span };
         // 安全性：各数组和时间在调用期间有效，个数与数组一致。
         let n = unsafe { libc::kevent(self.kq.as_raw_fd(), list.as_ptr(), list.len() as i32, self.events.as_mut_ptr(), self.events.len() as i32, p) };
         let n = n.max(0) as usize; // 出错只可能是被信号打断，当作没有事件

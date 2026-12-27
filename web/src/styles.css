@@ -2198,6 +2198,12 @@ textarea {
   margin-top: 16px;
 }
 
+.steps .qr {
+  display: block;
+  max-width: 220px;
+  margin: 8px 0;
+}
+
 /* ---- 登录前 ---- */
 
 .gate {

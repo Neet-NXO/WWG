@@ -17,8 +17,9 @@
 | 平台 | 状态 |
 | --- | --- |
 | Linux（x86-64、ARM64） | 可用，三层和二层 |
-| macOS 13 以上（苹果芯片、Intel） | 正在测试，三层；见 [docs/macos.md](docs/macos.md) |
-| Windows、安卓、iOS | 正在编写 |
+| macOS 13 以上（苹果芯片、Intel） | 测试版，三层；见 [docs/macos.md](docs/macos.md) |
+| 安卓 8.0 以上 | 测试版，见 [docs/android.md](docs/android.md) |
+| Windows、iOS | 正在编写 |
 
 ## 安装
 

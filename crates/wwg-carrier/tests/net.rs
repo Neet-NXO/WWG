@@ -344,6 +344,7 @@ fn four_batches() {
     let to = b.local(sb).unwrap();
     (0..300).for_each(|i| assert!(put(&mut a, sa, to, 0, &packet(3, i))));
     a.tx.flush();
+    std::thread::sleep(Duration::from_millis(50)); // macOS 上发完不等于都到了
     for want in [vec![64; 4], vec![44]] {
         b.wait(1.0);
         assert!(!b.drained());
