@@ -1489,7 +1489,7 @@ checksum = "589f6da84c646204747d1270a2a5661ea66ed1cced2631d546fdfb155959f9ec"
 
 [[package]]
 name = "wwg-android"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "jni",
  "libc",
@@ -1501,7 +1501,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-api"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "argon2",
  "aws-lc-rs",
@@ -1520,7 +1520,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-base"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -1529,7 +1529,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-carrier"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "http",
@@ -1545,7 +1545,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-control"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1555,7 +1555,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-crypto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "aes",
  "aws-lc-rs",
@@ -1569,14 +1569,14 @@ dependencies = [
 
 [[package]]
 name = "wwg-fec"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wwg-base",
 ]
 
 [[package]]
 name = "wwg-link"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wwg-base",
  "wwg-fec",
@@ -1584,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-node"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "flate2",
  "libc",
@@ -1606,14 +1606,14 @@ dependencies = [
 
 [[package]]
 name = "wwg-proto"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "wwg-base",
 ]
 
 [[package]]
 name = "wwg-sim"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "serde_json",
@@ -1622,7 +1622,7 @@ dependencies = [
 
 [[package]]
 name = "wwg-tun"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "libc",
  "wwg-base",

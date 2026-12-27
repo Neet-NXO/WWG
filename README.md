@@ -29,9 +29,9 @@ Linux 用安装脚本，适用于 x86-64 和 ARM64。它会问这台机器用来
 curl -fsSL https://github.com/Neet-NXO/WWG/releases/latest/download/install.sh | sudo sh
 ```
 
-以后用 `sudo wwg upgrade` 升级，新版本启动不了时自动换回。写进自动化脚本、卸载、备份等说明见 [docs/install.md](docs/install.md)。
+以后用 `sudo wwg upgrade` 升级，新版本启动不了时自动换回；用 `sudo wwg uninstall` 卸载。机器连不上 GitHub 时，用发布页上的离线安装包 `wwg-linux-offline.zip`。写进自动化脚本、离线安装、备份等说明见 [docs/install.md](docs/install.md)。
 
-也可以自己编译，需要 Rust 1.90 以上、一个 C 编译器和 Node.js 22.18 以上：
+也可以自己编译，需要 Rust 1.90 以上、一个 C 编译器、Node.js 22.18 以上和 Python 3：
 
 ```sh
 dist/build.sh gnu

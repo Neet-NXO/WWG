@@ -189,6 +189,8 @@ const HELP: &str = "\
   upgrade [--check] [--version 版本] [--from 目录或网址]
                                     换成新版本，再重启本机正在运行的 WWG 服务；新版本启动不了时自动换回。
                                     --check 只看有没有新版本
+  uninstall [--purge] [member | ctl | relay]…
+                                    卸载，不写角色就全部卸载。默认保留身份和设置，--purge 一起删除
 
 同一个程序的另外两种角色，各有自己的服务和状态目录，可以与成员同时运行：
   ctl <命令>                        控制器：建立和管理网络，带网页控制台，兼默认中继；见 wwg ctl help
@@ -531,7 +533,8 @@ fn member(a: &mut Args, p: Paths, role: Role) -> Outcome {
             set(new)
         }
         "version" | "--version" | "-V" => version(),
-        "upgrade" => crate::upgrade::run(std::mem::take(&mut a.list)),
+        "upgrade" => crate::installer::upgrade(std::mem::take(&mut a.list)),
+        "uninstall" => crate::installer::uninstall(std::mem::take(&mut a.list), (role == Role::Relay).then_some("relay")),
         "" | "help" | "--help" | "-h" => help(if role == Role::Relay { RELAY } else { HELP }),
         x => admin(a, s, x, json).unwrap_or_else(|| unknown(x, role)),
     }
@@ -1136,6 +1139,7 @@ fn controller(a: &mut Args, p: Paths) -> Outcome {
         #[cfg(any(windows, target_os = "macos"))]
         "service" => system_service(a, Role::Ctl, p, serve_ctl),
         "web" => web(a, &p),
+        "uninstall" => crate::installer::uninstall(std::mem::take(&mut a.list), Some("ctl")),
         "version" | "--version" | "-V" => version(),
         "" | "help" | "--help" | "-h" => help(CTL),
         x => admin(a, &p.socket, x, json).unwrap_or_else(|| unknown(x, Role::Ctl)),

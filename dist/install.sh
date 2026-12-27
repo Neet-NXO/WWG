@@ -76,6 +76,13 @@ fetch() {
     esac
 }
 
+absent() {
+    case $from in
+        "$RELEASES"/*) die "取不到 $from/$1。没有这个版本，或者连不上 GitHub。连不上时请用离线安装包 wwg-linux-offline.zip" ;;
+        *) die "取不到 $from/$1" ;;
+    esac
+}
+
 # 程序的版本，例如“0.1.0 (bf328cf)”。
 version_of() { "$1" --version 2> /dev/null | cut -d ' ' -f 2- || :; }
 # 版本 $1 是不是比 $2 旧。
@@ -110,13 +117,13 @@ obtain() {
         return
     fi
     say "从 $from 取安装文件"
-    fetch "$from" SHA256SUMS "$stage/SHA256SUMS" || die "取不到 $from/SHA256SUMS。版本可能还没有公开，或者网络不通"
+    fetch "$from" SHA256SUMS "$stage/SHA256SUMS" || absent SHA256SUMS
     # 先试处理器占用较低的 glibc 版，运行不了再换静态的 musl 版。
     for libc in gnu musl; do
         name=wwg-linux-$arch-$libc
         # 只复制了其中一种的目录也能用。
         if [ -d "$from" ] && [ ! -e "$from/$name.tar.gz" ]; then continue; fi
-        fetch "$from" "$name.tar.gz" "$stage/$name.tar.gz" || die "取不到 $from/$name.tar.gz"
+        fetch "$from" "$name.tar.gz" "$stage/$name.tar.gz" || absent "$name.tar.gz"
         want=$(awk -v f="$name.tar.gz" '$2 == f { print $1 }' "$stage/SHA256SUMS")
         got=$(sha256sum "$stage/$name.tar.gz" | cut -d ' ' -f 1)
         [ "$want" = "$got" ] || die "$name.tar.gz 的校验和不对，没有安装"
@@ -184,7 +191,7 @@ stale() {
 # 只升级时先看版本。没有要做的就返回 1。
 newer() {
     [ -x "$BIN/wwg" ] || die "本机没有安装 WWG"
-    fetch "$from" VERSION "$stage/VERSION" || die "取不到 $from/VERSION。版本可能还没有公开，或者网络不通"
+    fetch "$from" VERSION "$stage/VERSION" || absent VERSION
     new=$(sed 's/ \(.*\)/ (\1)/' "$stage/VERSION")
     # 查版本和下载之间可能正好发布了更新的，所以从这里起指定版本。
     if [ "$from" = "$RELEASES/latest/download" ]; then from=$RELEASES/download/v${new%% *}; fi
@@ -247,6 +254,7 @@ setup() {
     else
         say "已更新 WWG：$before → $now"
     fi
+    if [ -z "$before" ]; then say "以后升级用 sudo wwg upgrade，卸载用 sudo wwg uninstall"; fi
     if [ "$systemd" = 0 ]; then
         warn "本机没有运行 systemd，服务要自己安排启动：成员 wwg up，控制器 wwg ctl up，中继 wwg relay up"
         if [ $# = 0 ]; then return; fi
@@ -395,19 +403,24 @@ choose() {
 remove() {
     # 断开的可能正是运行这个脚本的登录，也要做完。
     trap '' HUP PIPE
+    kept=''
     for s in $list; do
-        if [ "$systemd" = 1 ] && [ ! -e "$UNITS/$s.service" ]; then
-            say "$s 没有安装"
-            continue
+        unit=$UNITS/$s.service
+        if [ "$systemd" = 1 ] && [ ! -e "$unit" ]; then
+            # 早先卸载过、资料还留着的，这时可以接着删除资料。
+            if [ $purge = 0 ] || [ ! -e "/var/lib/$s" ]; then
+                say "$s 没有安装"
+                continue
+            fi
         fi
         if [ $purge = 1 ] && [ "$s" != wwg-ctl ] && running "$s"; then
             sub=${s#wwg}
             timeout 10 "$BIN/wwg" ${sub:+"${sub#-}"} leave > /dev/null 2>&1 || :
         fi
-        if [ "$systemd" = 1 ]; then
+        if [ -e "$unit" ] && [ "$systemd" = 1 ]; then
             # 停止时程序会还原路由、防火墙规则和 DNS。
             systemctl disable --quiet --now "$s" || :
-            rm -f "${UNITS:?}/${s:?}.service"
+            rm -f "$unit"
             systemctl daemon-reload
             systemctl reset-failed "$s" 2> /dev/null || :
         fi
@@ -423,12 +436,18 @@ remove() {
             say "$s 已卸载，身份和设置已删除"
         else
             say "$s 已卸载，身份和设置还在 /var/lib/$s"
+            # 程序删掉以后，就不能再用 --purge 了。控制器的私钥另外说明，不在这里给出删除的命令。
+            if [ "$s" = wwg ]; then kept="$kept /var/lib/wwg"; fi
+            if [ "$s" = wwg-relay ]; then kept="$kept /var/lib/wwg-relay /var/lib/private/wwg-relay"; fi
         fi
         if [ $purge = 1 ] && [ "$s" = wwg-ctl ] && [ -e /var/lib/wwg-ctl ]; then
             say "  里面是整个网络的签名私钥，删除后所有成员都要重新加入，所以没有自动删除。"
             say "  确实不要了，请自己删除 /var/lib/wwg-ctl 和 /var/lib/private/wwg-ctl"
         fi
     done
+    if [ -n "$kept" ]; then
+        say "以后重新安装会接着用。确实不要了，请自己删除：sudo rm -rf$kept"
+    fi
     # 别的角色还在用时，程序留着。
     if [ -z "$(installed)" ]; then rm -f "${BIN:?}/wwg"; fi
 }
@@ -489,11 +508,13 @@ main() {
 
     old=$(installed)
     if [ $uninstall = 1 ]; then
-        list=${list:-$old}
         if [ -z "$list" ]; then
-            [ -e "$BIN/wwg" ] || die "本机没有安装 WWG"
-            # 没有 systemd 时看不出装过哪些，按留下的资料算。
-            for s in $ALL; do if [ -e "/var/lib/$s" ]; then list="$list $s"; fi; done
+            list=$old
+            # 没有 systemd 时看不出装过哪些，按留下的资料算。要删除资料时，早先卸载过的也算上。
+            if [ -z "$old" ] || [ $purge = 1 ]; then
+                for s in $ALL; do if [ -e "/var/lib/$s" ] && ! has "$list" "$s"; then list="$list $s"; fi; done
+            fi
+            if [ -z "$old" ] && [ ! -e "$BIN/wwg" ] && { [ $purge = 0 ] || [ -z "$list" ]; }; then die "本机没有安装 WWG"; fi
             list=${list:-wwg}
         fi
         remove

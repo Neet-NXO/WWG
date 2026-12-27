@@ -26,6 +26,7 @@ pub mod files;
 mod guard;
 mod hub;
 mod info;
+mod installer;
 mod logs;
 mod memo;
 mod names;
@@ -35,7 +36,6 @@ mod table;
 mod test;
 #[cfg(test)]
 mod tests;
-mod upgrade;
 mod web;
 #[cfg(windows)]
 mod win;

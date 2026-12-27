@@ -1,0 +1,12 @@
+WWG 离线安装包，用于 Linux，x86-64 和 ARM64 都有。安装全程只用这个目录里的文件，不访问 GitHub。
+
+安装    sudo sh install.sh
+        它会问这台机器用来做什么，照着回答就能装好、连上。更多用法：sh install.sh --help
+
+升级    解压新版本的离线安装包，同样运行 sudo sh install.sh
+
+卸载    sudo wwg uninstall             保留身份和设置，以后重新安装会接着用
+        sudo wwg uninstall --purge     连身份和设置一起删除
+        这个目录还在时，也可以用 sudo sh install.sh --uninstall
+
+完整说明在安装包里的 install.md，或者 https://github.com/Neet-NXO/WWG/blob/main/docs/install.md

@@ -18,9 +18,21 @@ curl -fsSL https://github.com/Neet-NXO/WWG/releases/latest/download/install.sh |
 
 第一次运行时，脚本会问这台机器用来做什么，照着回答就能装好、连上。
 
-机器连不上 GitHub 时，在别的电脑上从[发布页](https://github.com/Neet-NXO/WWG/releases/latest)下载全部文件，放进同一个目录，复制过去，在里面运行 `sudo sh install.sh`。[自己编译的安装文件](#编译安装文件)也这样用。
+### 不访问 GitHub 安装
 
-也可以把要做的事直接写在后面，装好马上设置，适合写进自动化脚本：
+在别的电脑上从[发布页](https://github.com/Neet-NXO/WWG/releases/latest)下载离线安装包 `wwg-linux-offline.zip`，x86-64 和 ARM64 用同一个。复制到要安装的机器上，解压，运行里面的脚本：
+
+```sh
+unzip wwg-linux-offline.zip                # 没有 unzip 时：python3 -m zipfile -e wwg-linux-offline.zip .
+cd wwg-*-linux
+sudo sh install.sh                         # 后面的参数与下面说的相同
+```
+
+脚本只用这个目录里的文件，不联网。升级时解压新版本的离线安装包，同样运行一次。[自己编译的安装文件](#编译安装文件)也这样用。
+
+### 一步装好并设置
+
+要做的事可以直接写在后面，装好马上设置，适合写进自动化脚本：
 
 ```sh
 sudo sh install.sh ctl init --host vpn.example.com --tls 443    # 控制器：建立网络，给出加入码和网页控制台的网址
@@ -119,17 +131,17 @@ sudo wwg upgrade --from 目录或网址         # 用自己编译的，或者放
 - 会覆盖 `/etc/systemd/system` 下的服务文件。自己的改动请用 `systemctl edit 服务名` 写，不会被覆盖。
 - 已经是最新版本时什么也不做，所以可以放进定时任务，让设备自动升级。
 
-再运行一次安装脚本也能升级，效果相同。校验和与安装包来自同一个地方，能发现下载出错，防不了发布的账号被盗。
+再运行一次安装脚本也能升级，效果相同，连不上 GitHub 的机器就用[离线安装包](#不访问-github-安装)。校验和与安装包来自同一个地方，能发现下载出错，防不了发布的账号被盗。
 
 ## 卸载
 
-用安装时的脚本，没有留着就再下载一次：
-
 ```sh
-sudo sh install.sh --uninstall             # 全部卸载，保留身份和设置
-sudo sh install.sh --uninstall member      # 只卸载成员，别的角色照常运行
-sudo sh install.sh --purge member          # 连身份和设置一起删除
+sudo wwg uninstall                   # 全部卸载，保留身份和设置，以后重新安装会接着用
+sudo wwg uninstall member            # 只卸载成员，别的角色照常运行；另外两个写 ctl、relay
+sudo wwg uninstall --purge           # 连成员和中继的身份与设置一起删除，不能恢复
 ```
+
+不联网，也不用再找安装脚本。程序坏了、运行不了时，用安装脚本卸载，效果相同：`sudo sh install.sh --uninstall`，或者 `--purge`。0.1.0 没有 `wwg uninstall`，也这样卸载。
 
 停止服务时，程序会还原路由、防火墙规则和 DNS。卸载不会把设备从网络里除名，请在控制器上运行 `wwg ctl kick`。
 
@@ -171,7 +183,7 @@ sudo wwg status               # 成员、线路
 
 ## 编译安装文件
 
-需要 Linux、Docker、Rust 1.90 以上、Node.js 22.18 以上（编译网页控制台）、musl-tools 和 git。在仓库里运行：
+需要 Linux、Docker、Rust 1.90 以上、Node.js 22.18 以上（编译网页控制台）、Python 3、musl-tools 和 git。在仓库里运行：
 
 ```sh
 rustup target add $(uname -m)-unknown-linux-musl
@@ -202,7 +214,7 @@ tests/check.sh release
 
 程序的版本号里带着提交号。编译用的仓库与公开的不是同一个时，设 `WWG_COMMIT` 为公开仓库里的提交号，别人才查得到。
 
-`target/out` 里就是要上传的全部文件：四个安装包、`install.sh`、`VERSION` 和 `SHA256SUMS`。上传成草稿，检查之后手动公开：
+`target/out` 里就是要上传的全部文件：四个安装包、`install.sh`、`VERSION`、`SHA256SUMS` 和离线安装包 `wwg-linux-offline.zip`。上传成草稿，检查之后手动公开：
 
 ```sh
 gh release create v0.1.0 --repo Neet-NXO/WWG --draft --title v0.1.0 target/out/*

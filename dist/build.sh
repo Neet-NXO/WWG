@@ -12,6 +12,8 @@
 # 设 WWG_IMAGE 为一个容器镜像，例如 quay.io/pypa/manylinux_2_28_x86_64，本机的 Rust 会挂进去用。
 # musl 版不依赖任何系统库，需要 musl-gcc。
 #
+# 另外把安装脚本和这些安装包放进 wwg-linux-offline.zip，解压后安装不用访问网络。要用 Python 3。
+#
 # 先编译网页，要用 npm；已经编译好的话设 WWG_WEB=ready 跳过。
 set -eu
 cd "$(dirname "$0")/.."
@@ -34,7 +36,7 @@ if [ "${WWG_WEB-}" != ready ]; then
 fi
 
 mkdir -p "$out"
-rm -f target/out/*.tar.gz target/out/install.sh target/out/VERSION target/out/SHA256SUMS
+rm -f target/out/*.tar.gz target/out/*.zip target/out/install.sh target/out/VERSION target/out/SHA256SUMS
 for kind in "$@"; do
     case $kind in *-*) ;; *) kind=$host-$kind ;; esac
     arch=${kind%-*} libc=${kind#*-}
@@ -79,5 +81,21 @@ for kind in "$@"; do
 done
 cp dist/install.sh "$out"
 echo "$version $WWG_COMMIT" > "$out/VERSION"
+time=$(git log -1 --format=%ct)
 cd "$out"
-sha256sum -- *.tar.gz install.sh VERSION | tee SHA256SUMS
+sha256sum -- *.tar.gz install.sh VERSION > SHA256SUMS
+# 离线安装包：里面的安装脚本看到旁边有 SHA256SUMS，就只用这个目录里的文件。
+python3 - "wwg-$version-linux" "$time" ../../dist/offline.txt << 'END'
+import sys, time, zipfile
+from pathlib import Path
+
+top, when, readme = sys.argv[1], time.gmtime(int(sys.argv[2]))[:6], Path(sys.argv[3])
+files = {"README.txt": readme} | {p.name: p for p in sorted(Path().iterdir()) if p.suffix != ".zip"}
+with zipfile.ZipFile("wwg-linux-offline.zip", "w") as z:
+    for name, p in files.items():
+        info = zipfile.ZipInfo(f"{top}/{name}", when)
+        info.external_attr = (0o100755 if name == "install.sh" else 0o100644) << 16
+        z.writestr(info, p.read_bytes())
+END
+sha256sum -- *.zip >> SHA256SUMS
+cat SHA256SUMS

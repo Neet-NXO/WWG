@@ -26,6 +26,7 @@ import threading
 import time
 import traceback
 import urllib.request
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -166,8 +167,13 @@ def main():
         assert r.returncode == 1 and "校验和不对" in r.stdout and not (BIN / "wwg").exists(), r.stdout
         clean_stage()
 
-        step("一条命令装好控制器、建立网络")
-        print(install("ctl"))
+        step("一条命令装好控制器、建立网络：用离线安装包，脚本运行在没有网络的地方")
+        with zipfile.ZipFile(src / "wwg-linux-offline.zip") as z:
+            z.extractall(tmp)
+        (offline,) = Path(tmp).glob("wwg-*-linux")
+        out = run("unshare", "--net", "sh", offline / "install.sh", "ctl").stdout
+        assert f"从 {offline} 取安装文件" in out and "wwg uninstall" in out, out
+        print(out)
         time.sleep(2.5)
         assert not active("wwg-ctl") and prop("wwg-ctl", "NRestarts") == "0", "还没有建立网络，不应反复启动"
         out = install("ctl", "init", "--host", "127.0.0.1", "--tls", "8443")
@@ -273,7 +279,7 @@ def main():
         step("备份控制器，卸载后从备份恢复")
         backup = Path(tmp) / "backup.tar.gz"
         run("tar", "-czhf", backup, "--owner=0", "--group=0", "-C", LIB, "wwg-ctl")
-        print(install("--uninstall", "ctl"))
+        print(run(WWG, "uninstall", "ctl").stdout)
         assert not (UNITS / "wwg-ctl.service").exists() and active("wwg") and (LIB / "wwg-ctl/site.json").exists()
         shutil.rmtree((LIB / "wwg-ctl").resolve())
         (LIB / "wwg-ctl").unlink(missing_ok=True)
@@ -292,8 +298,10 @@ def main():
         else:
             print(f"跳过：本机的 systemd 不能转交文件（{probe.stdout.strip()}）")
 
-        step("卸载：还原网络，保留身份")
-        print(install("--uninstall"))
+        step("卸载：不用安装脚本，不联网；还原网络，保留身份")
+        out = run("unshare", "--net", WWG, "uninstall").stdout
+        assert "sudo rm -rf /var/lib/wwg" in out and "rm -rf /var/lib/wwg-ctl" not in out, out
+        print(out)
         for n in ALL:
             assert not (UNITS / f"{n}.service").exists() and (LIB / n).exists(), n
         assert not WWG.exists()
@@ -302,7 +310,11 @@ def main():
         step("重新安装后仍是原来的成员，然后连身份一起删除")
         install("member", "relay")
         assert ids == (status()["id"], status(RELAY)["id"])
-        print(install("--purge"))
+        print(run(WWG, "relay", "uninstall").stdout)
+        assert not (UNITS / "wwg-relay.service").exists() and active("wwg")
+        out = run(WWG, "uninstall", "--purge").stdout
+        assert "wwg-relay 已卸载，身份和设置已删除" in out, "早先卸载过、资料还在的，也要一起删除"
+        print(out)
         assert not (LIB / "wwg").exists() and not (LIB / "wwg-relay").exists()
         assert not (LIB / "private/wwg-relay").exists() and (LIB / "wwg-ctl/site.json").exists(), "控制器的私钥不该自动删除"
         assert not WWG.exists()
