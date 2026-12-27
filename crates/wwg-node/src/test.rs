@@ -266,6 +266,36 @@ pub fn on_request(t: f64, c: &mut Chan, secs: f64, kbps: u32) {
     c.serving = (secs > 0.0).then(|| Box::new(Gen { until: t + secs, rate: kbps as f64 * 125.0, from: t, bytes: 0.0 }));
 }
 
+/// 半路停下的一方请对端不要再发。这个包也可能丢，之后还收到负载就再请一次，最多十次。
+#[derive(Default)]
+pub struct Halt {
+    next: f64,
+    seen: u64,
+    tries: u32,
+}
+impl Halt {
+    /// 已经请过一次，但那个包丢了。
+    #[cfg(test)]
+    pub fn lost() -> Halt {
+        Halt { tries: 1, ..Default::default() }
+    }
+    /// 返回下次要看的时刻；不用再看时为 None。
+    fn poll(&mut self, t: f64, c: &mut wwg_link::Link, load: u64) -> Option<f64> {
+        if t < self.next {
+            return Some(self.next);
+        }
+        if self.tries == 10 || (self.tries > 0 && load == self.seen) {
+            return None;
+        }
+        if let Some(b) = (Control::Test { start: false, dir: 1, secs: 0, kbps: 0 }).encode() {
+            c.control(None, &b);
+        }
+        // 等在途的到齐再看。
+        *self = Halt { next: t + (2.0 * c.srtt()).max(0.1), seen: load, tries: self.tries + 1 };
+        Some(self.next)
+    }
+}
+
 impl Gen {
     /// 补足队列。队列只要够链路连续发送即可，再多只会增加时延。
     fn feed(&mut self, t: f64, c: &mut wwg_link::Link) -> bool {
@@ -425,6 +455,12 @@ pub fn poll(t: f64, c: &mut Chan) -> Option<f64> {
             c.serving = None;
         }
     }
+    if let Some(h) = &mut c.halt {
+        match h.poll(t, &mut c.link, c.load.bytes) {
+            Some(at) => wake = Some(wake.map_or(at, |w: f64| w.min(at))),
+            None => c.halt = None,
+        }
+    }
     let Some(mut x) = c.test.take() else { return wake };
     if x.phase == Phase::Done {
         c.test = Some(x);
@@ -525,6 +561,7 @@ pub fn poll(t: f64, c: &mut Chan) -> Option<f64> {
     Some(t + 0.001)
 }
 fn begin(c: &mut Chan, secs: u16, kbps: u32) {
+    c.halt = None;
     if let Some(b) = (Control::Test { start: true, dir: 1, secs, kbps }).encode() {
         c.link.control(None, &b);
     }

@@ -646,6 +646,7 @@ mod policy {
 mod streams {
     use crate::core::{Core, Note, Sock};
     use crate::dial::stream_key;
+    use crate::test::{Halt, on_request};
     use std::net::SocketAddr;
     use std::sync::Arc;
     use wwg_base::{now, unix_ms};
@@ -737,6 +738,32 @@ mod streams {
         until("忘掉", &mut a, &mut b, 9.0, |_, b| boot(b, pb).is_none());
         a.jumped(now(), 4000.0, 3000.0);
         assert!(boot(&a, pa).is_none());
+    }
+
+    /// 半路停下测速，而请对方停下的那个包丢了：还收到负载，就再请一次。
+    #[test]
+    fn stopped_even_if_lost() {
+        let nok = Key([7; 32]);
+        let (mut a, mut b) = (core(&nok), core(&nok));
+        let (pa, pb) = (knows(&mut a, &b), knows(&mut b, &a));
+        let l = a.listen(Kind::Tcp, "127.0.0.1:0".parse().unwrap()).unwrap();
+        b.set_ends(now(), pb, vec![Endpoint { carrier: Carrier::Tcp, addr: a.net.local(l).unwrap() }]);
+        b.dial(now(), pb);
+        until("会话", &mut a, &mut b, 9.0, |a, b| a.t.get(pa).unwrap().chan.is_some() && b.t.get(pb).unwrap().chan.is_some());
+        for halt in [Halt::default(), Halt::lost()] {
+            let c = b.t.get_mut(pb).unwrap().chan.as_mut().unwrap();
+            on_request(now(), c, 30.0, 2000);
+            c.chores = now();
+            b.touch(pb);
+            let old = a.t.get(pa).unwrap().chan.as_ref().unwrap().load.bytes;
+            until("负载", &mut a, &mut b, 9.0, |a, _| a.t.get(pa).unwrap().chan.as_ref().unwrap().load.bytes > old);
+            let c = a.t.get_mut(pa).unwrap().chan.as_mut().unwrap();
+            (c.halt, c.chores) = (Some(halt), now());
+            a.touch(pa);
+            until("停下", &mut a, &mut b, 9.0, |a, b| {
+                a.t.get(pa).unwrap().chan.as_ref().unwrap().halt.is_none() && b.t.get(pb).unwrap().chan.as_ref().unwrap().serving.is_none()
+            });
+        }
     }
 
     /// 旧的 NOK 过期之后，用它建立的会话照常，但拿着它的人发起的握手不再得到应答。

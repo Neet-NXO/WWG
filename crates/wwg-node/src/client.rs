@@ -777,7 +777,7 @@ impl Node {
                 j.client.disconnected();
                 self.state = "与控制器断开，正在重连".into();
                 self.watch = None;
-                self.stop_test(None);
+                self.stop_test(t, None);
                 self.enough(None);
             }
             Note::Message { peer, data } if Some(peer) == control => {
@@ -884,7 +884,7 @@ impl Node {
                 }
                 Event::Watch { secs, full } => self.on_watch(t, secs, full),
                 Event::Test(x) => self.on_test(t, x),
-                Event::TestStop(id) => self.stop_test(Some(&id)),
+                Event::TestStop(id) => self.stop_test(t, Some(&id)),
                 Event::Collect(c) => self.on_collect(t, c),
                 Event::More { id, at } => self.on_more(t, &id, at),
                 Event::Enough(id) => self.enough(Some(&id)),

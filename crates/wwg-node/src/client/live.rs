@@ -2,7 +2,6 @@
 use super::*;
 use crate::test::Report;
 use wwg_control::live::{LinkState, Outcome, Reporter, Sample, Trial};
-use wwg_proto::wire::Control as Frame;
 
 /// 隔这么久取一次测速的过程。
 const PULL: f64 = 0.1;
@@ -70,16 +69,14 @@ impl Node {
         }
     }
     /// 停下，不再有结果：控制台不要了，或者与控制器断开了。
-    pub(super) fn stop_test(&mut self, id: Option<&str>) {
+    pub(super) fn stop_test(&mut self, t: f64, id: Option<&str>) {
         let Some(r) = self.trial.take_if(|r| id.is_none_or(|id| r.trial.id == id)) else { return };
         if r.wait.is_none()
             && let Some(c) = self.core.t.get_mut(r.peer).and_then(|x| x.chan.as_mut())
         {
-            c.test = None;
             // 对方也不必再发。
-            if let Some(b) = (Frame::Test { start: false, dir: 1, secs: 0, kbps: 0 }).encode() {
-                c.link.control(None, &b);
-            }
+            (c.test, c.halt, c.chores) = (None, Some(Default::default()), t);
+            self.core.touch(r.peer);
         }
     }
     /// 一次测试做完了。是控制台要的就交给它，否则退回去。

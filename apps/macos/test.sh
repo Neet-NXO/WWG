@@ -6,8 +6,8 @@
 #     apps/macos/test.sh target/out/WWG.dmg [截图目录]
 #
 # 对方由 examples/mirror.rs 扮演，在同一台 Mac 上；控制器也在本机，都用普通用户运行。
-set -euo pipefail
-cd "$(dirname "$0")/../.."
+set -uo pipefail # 不用 -e：一步出错之后接着往下查，一次看到全部问题
+cd "$(dirname "$0")/../.." || exit
 dmg=$1
 shots=${2-}
 bin=${WWG_BIN-target/release}
@@ -19,14 +19,19 @@ failed=0
 
 say() { printf '\n== %s\n' "$*"; }
 ok() { echo "  通过：$*"; }
-bad() { echo "::error::$*"; failed=1; }
+bad() { echo "::error::$*" >&2; failed=1; }
+set -E
+trap 'bad "第 $LINENO 行出错：$BASH_COMMAND"' ERR
 # expect 说明 命令…
 expect() { local what=$1; shift; if "$@"; then ok "$what"; else bad "$what"; fi; }
 json() { python3 -c "import json,sys; v=json.load(sys.stdin); print($1)"; }
 until_ok() { for _ in $(seq "$1"); do "${@:2}" > /dev/null 2>&1 && return; sleep 0.2; done; return 1; }
 via() { route -n get "$@" 2>/dev/null | awk '/interface:/{i=$2} /REJECT/{r=1} END{print r ? "reject" : i ? i : "none"}'; }
+# shellcheck disable=SC2329 # 由 trap 调用
 finish() {
-    for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
+    trap - ERR
+    # macOS 自带的 bash 3.2 把空数组当作没有定义。
+    for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
     pkill -x WWG || true
     [ ! -e "$cli" ] || sudo "$cli" service remove > /dev/null 2>&1 || true
     sudo "$bin/wwg" clean > /dev/null 2>&1 || true
@@ -58,7 +63,7 @@ ditto "$work/dmg/WWG.app" "$app"
 hdiutil detach -quiet "$work/dmg"
 xattr -w com.apple.quarantine "0083;00000000;Safari;" "$app/Contents/Helpers/wwg" # 和从网上下载的一样带着记号
 codesign -dv "$app" 2>&1 | grep -E 'Identifier|Signature'
-lipo -archs "$cli" "$app/Contents/MacOS/WWG"
+for f in "$cli" "$app/Contents/MacOS/WWG"; do expect "两种芯片都能用" lipo "$f" -verify_arch x86_64 arm64; done
 xattr -dr com.apple.quarantine "$app"
 "$cli" version
 shot 1-安装
