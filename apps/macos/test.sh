@@ -95,10 +95,13 @@ me=$("$cli" status --json | json 'v["me"]["addrs"][0]')
 peer=$("$cli" status --json | json 'v["members"][0]["addrs"][0]')
 id=$("$cli" status --json | json 'v["members"][0]["id"]')
 tun=$("$cli" status --json | json 'v["tun"]')
-echo "本机 $me，对方 $peer，网卡 $tun"
+echo "本机 ${me}，对方 ${peer}，网卡 $tun"
 
 say "收发"
 expect "能 ping 通对方" ping -c 5 -i 0.2 -t 5 "$peer"
+expect "IPv6 也通" ping6 -c 3 -i 0.2 "$("$cli" status --json | json 'v["members"][0]["addrs"][1]')"
+expect "能 ping 通自己" ping -c 1 -t 2 "$me"
+expect "用 IPv6 也能 ping 通自己" ping6 -c 1 "$("$cli" status --json | json 'v["me"]["addrs"][1]')"
 python3 - "$peer" <<'P'
 import socket, sys, threading, time, hashlib, os
 s = socket.create_server(("0.0.0.0", 5201)); size = 200 << 20; chunk = os.urandom(1 << 20); got = hashlib.sha256(); total = 0
@@ -157,7 +160,7 @@ SETTLE=5 shot 9-使用出口
 say "强行终止"
 sudo pkill -9 -f 'PrivilegedHelperTools/wwg'
 now=$(via 1.1.1.1)
-expect "没有从本地漏出去（$now）" [ "$now" != "$up" ]
+expect "没有从本地漏出去（${now}）" [ "$now" != "$up" ]
 until_ok 50 ping -c1 -t1 1.1.1.1
 expect "几秒内自动恢复" ping -c 2 -t 3 1.1.1.1
 "$cli" exit off

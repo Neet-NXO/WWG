@@ -174,8 +174,9 @@ pub fn message(op: u8, to: &Prefix, via: &Via, tun: u32, bound: bool) -> Vec<u8>
     }
     if op == ADD && *via == Via::Here {
         // 不写明的话，系统会按目的地址认出隧道网卡，路由就加到它上面去了。
-        addrs |= IFP;
+        addrs |= IFP | IFA;
         m.extend(&link);
+        put(&mut m, lo, 0);
     }
     if let Some(a) = from {
         addrs |= IFA;

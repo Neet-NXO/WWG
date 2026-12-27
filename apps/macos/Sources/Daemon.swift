@@ -71,11 +71,16 @@ enum Daemon {
     }
     private static func talk(_ line: Data, _ each: (JSON) -> Void) throws -> JSON {
         let fd = try dial()
-        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-        try file.write(contentsOf: line)
-        var rest = Data()
-        while let more = try file.read(upToCount: 1 << 16), !more.isEmpty {
-            rest += more
+        defer { close(fd) }
+        // 一行很短，套接字的缓冲放得下，不会只写进去一半。
+        guard line.withUnsafeBytes({ write(fd, $0.baseAddress, $0.count) }) == line.count else { throw Failure("后台服务中断了连接") }
+        var rest = Data(), some = [UInt8](repeating: 0, count: 1 << 16)
+        while true {
+            // 不用 FileHandle 读：它要等到读满或者对方断开。
+            let n = read(fd, &some, some.count)
+            if n < 0, errno == EINTR { continue }
+            if n <= 0 { break }
+            rest += some[..<n]
             while let end = rest.firstIndex(of: 10) {
                 let v = JSON(try? JSONSerialization.jsonObject(with: rest[..<end]))
                 rest = Data(rest[(end + 1)...])

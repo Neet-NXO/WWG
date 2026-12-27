@@ -162,6 +162,10 @@ fn packets_move() {
         a.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
         a.send_to(b"me", a.local_addr().unwrap()).unwrap();
         assert_eq!(a.recv_from(&mut b).unwrap_or_else(|e| panic!("{own} 连不上自己：{e}\n{}", sh("netstat -rn"))).0, 2);
+        // 不绑定地址的也一样，来源就是这个地址
+        let any = UdpSocket::bind(if own.contains(':') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
+        any.send_to(b"me", a.local_addr().unwrap()).unwrap();
+        assert_eq!(a.recv_from(&mut b).unwrap().1.ip().to_string(), own);
     }
 }
 
