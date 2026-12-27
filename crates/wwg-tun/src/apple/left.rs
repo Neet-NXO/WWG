@@ -145,12 +145,14 @@ pub fn alive(except: &str) -> Vec<String> {
 
 /// 不经隧道时，各网段从哪张网卡（编号）出去，含默认路由；交给承载使用。tun 是本隧道的网卡名。
 ///
-/// 别的 WWG 实例的隧道也不算：承载走了进去，两条隧道会互相套住。
+/// 别的 WWG 实例的隧道也不算：承载走了进去，两条隧道会互相套住。本机自己的地址编号为 0，由系统在内部送达。
 #[cfg(target_os = "macos")]
 pub fn paths(tun: &str) -> Vec<(Prefix, u32)> {
     let ours: Vec<u32> = alive(tun).iter().map(|n| index(n)).chain([index(tun), index("lo0")]).collect();
     let all = super::route::dump().unwrap_or_default().into_iter();
-    all.filter(|e| !e.scoped() && !e.dead() && !ours.contains(&e.dev)).map(|e| (e.to, e.dev)).collect()
+    let out = all.filter(|e| !e.scoped() && !e.dead() && !ours.contains(&e.dev)).map(|e| (e.to, e.dev));
+    let own = crate::addresses().into_iter().filter(|a| !ours.contains(&index(&a.0))).map(|a| (Prefix::host(a.1), 0));
+    own.chain(out).collect()
 }
 /// 网卡编号，没有时为 0。
 #[cfg(target_os = "macos")]

@@ -1,4 +1,4 @@
-# 编译并测试 macOS 版。只在公开仓库的 build/macos 分支上跑，用免费的标准机器。
+# 编译并测试 macOS 版，做出 dmg。只在公开仓库的 build/macos 分支上跑，用免费的标准机器。
 name: macOS
 on:
   push:
@@ -16,28 +16,55 @@ jobs:
   test:
     if: github.repository == 'Neet-NXO/WWG'
     runs-on: macos-26
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
       - uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry
-            ~/.cargo/git
             target
           key: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
-      - name: 机器情况
-        run: |
-          sw_vers; uname -a; rustc -V; xcodebuild -version
-          netstat -rn; ifconfig; scutil --dns
-          sudo pfctl -s info 2>&1; sudo pfctl -s rules 2>&1; sudo pfctl -s nat 2>&1; cat /etc/pf.conf
       - name: 编译
         run: cargo test --locked --workspace --no-run
-      - name: 单元测试
-        run: cargo test --locked --workspace --no-fail-fast
       - name: 真实网卡
-        if: ${{ !cancelled() }}
         run: |
           t=$(cargo test --locked -p wwg-tun --test macos --no-run --message-format json | jq -r 'select(.executable != null) | .executable' | tail -1)
-          sudo "$t" --nocapture --test-threads 1
+          # 万一卡在断网的状态，几分钟后结束，不然连日志都传不出来。
+          sudo perl -e 'alarm 300; exec @ARGV' "$t" --nocapture --test-threads 1
+      - name: 单元测试
+        if: ${{ !cancelled() }}
+        run: cargo test --locked --workspace --no-fail-fast
+  app:
+    if: github.repository == 'Neet-NXO/WWG'
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      WWG_PROFILE: release
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: app-${{ hashFiles('Cargo.lock') }}-
+      - name: 编译界面
+        run: swiftc -typecheck -parse-as-library -swift-version 5 -module-name WWG -target arm64-apple-macos13.0 apps/macos/Sources/*.swift
+      - name: 做 dmg
+        run: apps/macos/build.sh
+      - name: 扮演对方的程序
+        run: cargo build --locked --release -p wwg-node --example mirror --target aarch64-apple-darwin
+      - name: 装上再试
+        run: WWG_BIN=target/aarch64-apple-darwin/release perl -e 'alarm 900; exec @ARGV' apps/macos/test.sh target/out/WWG.dmg shots
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() }}
+        with:
+          name: WWG
+          path: |
+            target/out/WWG.dmg
+            shots
+          retention-days: 1
+          if-no-files-found: warn

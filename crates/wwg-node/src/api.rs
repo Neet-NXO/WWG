@@ -123,6 +123,45 @@ impl Api {
     }
 }
 
+/// 服务关着的时候：只等着被重新打开，此外什么都不做。
+#[cfg(target_os = "macos")]
+pub fn rest(path: &Path) -> io::Result<()> {
+    let mut l = os::Listener::bind(path)?;
+    share(path)?;
+    loop {
+        let mut c = l.accept()?;
+        let wait = Some(std::time::Duration::from_secs(5));
+        c.set_read_timeout(wait)?;
+        c.set_write_timeout(wait)?;
+        let mut s = String::new();
+        let _ = BufReader::new(io::Read::take(&mut c, MOST)).read_line(&mut s);
+        let req: Value = serde_json::from_str(&s).unwrap_or_default();
+        let v = match req["cmd"].as_str() {
+            Some("status") => json!({ "state": "已关闭", "joined": false, "off": true, "end": true }),
+            Some("start") => json!({ "ok": true, "end": true }),
+            Some("stop") => json!({ "ok": true, "end": true }),
+            _ => json!({ "error": "WWG 已关闭，请先打开：wwg service on", "end": true }),
+        };
+        let _ = writeln!(c, "{v}");
+        if req["cmd"] == "start" {
+            return std::fs::remove_file(path);
+        }
+    }
+}
+/// 让本机的管理员（admin 组）不输入密码也能使用，图形界面要靠它。接口里没有能读写任意文件或运行程序的命令，
+/// 不会因此多得到 root 的权限。
+#[cfg(target_os = "macos")]
+pub fn share(path: &Path) -> io::Result<()> {
+    use std::os::unix::fs::{PermissionsExt, chown};
+    const ADMIN: u32 = 80;
+    for (p, mode) in [(path.parent(), 0o750), (Some(path), 0o660)] {
+        let Some(p) = p else { continue };
+        chown(p, None, Some(ADMIN))?;
+        std::fs::set_permissions(p, std::fs::Permissions::from_mode(mode))?;
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 use crate::win as os;
 #[cfg(unix)]

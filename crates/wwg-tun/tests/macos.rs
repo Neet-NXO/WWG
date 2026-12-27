@@ -12,15 +12,25 @@ use std::time::{Duration, Instant};
 use wwg_base::Prefix;
 use wwg_tun::{Config, Exit, Forward, Host, Mode, NetConf, Tun};
 
+/// 测试中途失败时，留下的断网保护要去掉，不然这台机器就再也上不了网。
+struct Alone(#[allow(dead_code)] MutexGuard<'static, ()>);
+impl Drop for Alone {
+    fn drop(&mut self) {
+        if std::thread::panicking() {
+            println!("{}", sh("netstat -rn"));
+            println!("清理：{:?}", wwg_tun::clean());
+        }
+    }
+}
 /// 都要改动全机共用的设置，只能一个一个来。
-fn alone() -> Option<MutexGuard<'static, ()>> {
+fn alone() -> Option<Alone> {
     static ONE: Mutex<()> = Mutex::new(());
     // 安全性：没有参数，不会失败。
     if unsafe { libc::geteuid() } != 0 {
         println!("跳过：需要 root");
         return None;
     }
-    Some(ONE.lock().unwrap_or_else(|e| e.into_inner()))
+    Some(Alone(ONE.lock().unwrap_or_else(|e| e.into_inner())))
 }
 fn sh(cmd: &str) -> String {
     let o = Command::new("sh").args(["-c", cmd]).output().unwrap();

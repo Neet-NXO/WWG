@@ -305,6 +305,10 @@ impl Node {
             }
         }
         let api = Api::open(&o.socket, core.net.waker())?;
+        #[cfg(target_os = "macos")]
+        if o.socket == crate::api::default_path("wwg") {
+            let _ = crate::api::share(&o.socket); // 做不到时仍可以用 sudo
+        }
         let dns = match &o.app {
             Some(a) => {
                 let s = a.system.clone();

@@ -31,7 +31,7 @@ struct Routes {
 const SEEN: usize = 1024;
 
 impl Paths {
-    /// 换一份。网段相同的，排在前面的优先。
+    /// 换一份。网段相同的，排在前面的优先。编号为 0 的听系统的。
     pub fn set(&self, mut list: Vec<(Prefix, u32)>) {
         list.sort_by_key(|x| std::cmp::Reverse(x.0.len));
         let mut old = self.0.lock().unwrap_or_else(PoisonError::into_inner);
@@ -53,7 +53,7 @@ impl Paths {
         }
         let list = &r.list;
         let found = *r.seen.entry(ip).or_insert_with(|| list.iter().find(|x| x.0.contains(ip)).map(|x| x.1));
-        found.and_then(NonZeroU32::new).map(Some).ok_or_else(|| io::Error::from_raw_os_error(libc::ENETUNREACH))
+        found.map(NonZeroU32::new).ok_or_else(|| io::Error::from_raw_os_error(libc::ENETUNREACH))
     }
 }
 /// 让发往 to 的流（或者只用来查来源地址的套接字）走物理网卡。
@@ -308,8 +308,8 @@ mod tests {
         let dev = |s: &str| p.device(at(s)).map(|d| d.map_or(0, NonZeroU32::get)).map_err(|e| e.raw_os_error().unwrap());
         assert_eq!(dev("192.0.2.1"), Ok(0)); // 没有设过，听系统的
         let net = |s: &str| s.parse::<Prefix>().unwrap();
-        p.set(vec![(net("0.0.0.0/0"), 4), (net("192.168.7.0/24"), 9), (net("192.168.0.0/16"), 5)]);
-        assert_eq!((dev("192.0.2.1"), dev("192.168.7.3"), dev("192.168.8.3")), (Ok(4), Ok(9), Ok(5)));
+        p.set(vec![(net("0.0.0.0/0"), 4), (net("192.168.7.0/24"), 9), (net("192.168.0.0/16"), 5), (net("192.168.7.1"), 0)]);
+        assert_eq!((dev("192.0.2.1"), dev("192.168.7.3"), dev("192.168.8.3"), dev("192.168.7.1")), (Ok(4), Ok(9), Ok(5), Ok(0)));
         assert_eq!((dev("2001:db8::1"), dev("127.0.0.1"), dev("::1")), (Err(libc::ENETUNREACH), Ok(0), Ok(0)));
         p.set(vec![]);
         assert_eq!(dev("192.0.2.1"), Err(libc::ENETUNREACH)); // 记住的要跟着换掉

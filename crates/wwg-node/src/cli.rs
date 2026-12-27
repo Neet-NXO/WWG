@@ -212,9 +212,14 @@ const RELAY: &str = "\
 const SERVICE: &str = "\
 Windows：service install | remove   安装或删除系统服务
 ";
+#[cfg(target_os = "macos")]
+const SERVICE: &str = "\
+macOS：  service install | remove   安装或删除后台服务，开机自动启动
+         service off | on           暂时关闭、再打开；关闭之后重新开机也不启动
+";
 fn help(text: &str) -> Outcome {
     print!("{text}");
-    #[cfg(windows)]
+    #[cfg(any(windows, target_os = "macos"))]
     print!("{SERVICE}");
     Ok(())
 }
@@ -271,10 +276,18 @@ fn member(a: &mut Args, p: Paths, role: Role) -> Outcome {
                 wait_join(s, "监听端")
             })
         }
-        #[cfg(windows)]
+        #[cfg(target_os = "macos")]
+        "service" if a.list.first().is_some_and(|x| x == "on" || x == "off") => {
+            let (cmd, done) = if a.word() == "on" { ("start", "已打开") } else { ("stop", "已关闭") };
+            a.done()?;
+            ask(json!({ "cmd": cmd })).map(|_| println!("{done}"))
+        }
+        #[cfg(any(windows, target_os = "macos"))]
         "service" => {
             let removed = a.list.first().is_some_and(|x| x == "remove");
             let state = p.state.clone();
+            #[cfg(target_os = "macos")]
+            let serve = switched;
             system_service(a, role, p, move |p| serve(p, role))?;
             if removed && role == Role::Member { client::clean(&state).map_err(|e| e.to_string()) } else { Ok(()) }
         }
@@ -536,6 +549,26 @@ fn serve(p: &Paths, role: Role) -> Outcome {
     n.run(service::stopping).map_err(|e| e.to_string())
 }
 
+/// 由 launchd 看护的成员或中继，可以关闭和再打开，不用管理员密码。关闭时只留一个等着被叫醒的线程，不碰本机的网络。
+#[cfg(target_os = "macos")]
+fn switched(p: &Paths, role: Role) -> Outcome {
+    use std::os::unix::process::CommandExt;
+    let off = crate::files::Dir::open(&p.state).map_err(|e| format!("启动失败：{e}"))?;
+    const FILE: &str = "off";
+    if off.read(FILE).is_ok_and(|x| x.is_some()) {
+        crate::api::rest(&p.socket).map_err(|e| format!("启动失败：{e}"))?;
+        off.remove(FILE);
+    }
+    serve(p, role)?;
+    if service::stopping() {
+        return Ok(());
+    }
+    off.write(FILE, b"").map_err(|e| e.to_string())?;
+    // 重新运行自己，就和刚开机一样，什么都不留在内存里。
+    let me = std::env::current_exe().map_err(|e| e.to_string())?;
+    Err(std::process::Command::new(me).args(std::env::args_os().skip(1)).exec().to_string())
+}
+
 /// 后台服务在运行就交给它；没有运行就在前台运行它，同时执行 work。work 失败时服务也停下。
 fn front(p: &Paths, role: Role, work: impl FnOnce(&Path) -> Outcome + Send + 'static) -> Outcome {
     let status = json!({ "cmd": "status" });
@@ -581,8 +614,11 @@ fn listening(o: &mut impl Write, v: &Value) -> io::Result<()> {
     writeln!(o, "加入码 {hours} 小时内有效，{times}")
 }
 
-#[cfg(windows)]
+#[cfg(any(windows, target_os = "macos"))]
 fn system_service(a: &mut Args, role: Role, p: Paths, work: impl Fn(&Paths) -> Outcome + Send + Sync + 'static) -> Outcome {
+    #[cfg(target_os = "macos")]
+    use service::mac as sys;
+    #[cfg(windows)]
     use service::windows as sys;
     let op = a.word();
     a.done()?;
@@ -591,7 +627,11 @@ fn system_service(a: &mut Args, role: Role, p: Paths, work: impl Fn(&Paths) -> O
             let own = [format!("--state={}", p.state.display()), format!("--socket={}", p.socket.display())];
             let args: Vec<String> = role.call().split(' ').skip(1).chain(["service", "run"]).map(String::from).chain(own).collect();
             let exe = sys::install(role.name(), &args)?;
-            println!("服务已安装并启动，开机自动运行。程序在 {}，日志在 {}", exe.display(), p.state.join("log.txt").display());
+            #[cfg(target_os = "macos")]
+            let log = sys::log(role.name());
+            #[cfg(windows)]
+            let log = p.state.join("log.txt");
+            println!("服务已安装并启动，开机自动运行。程序在 {}，日志在 {}", exe.display(), log.display());
             Ok(())
         }
         "remove" => {
@@ -1089,7 +1129,7 @@ fn controller(a: &mut Args, p: Paths) -> Outcome {
             a.done()?;
             serve_ctl(&p)
         }
-        #[cfg(windows)]
+        #[cfg(any(windows, target_os = "macos"))]
         "service" => system_service(a, Role::Ctl, p, serve_ctl),
         "web" => web(a, &p),
         "version" | "--version" | "-V" => version(),
