@@ -388,6 +388,9 @@ test('加入密钥：新建后显示一次，停用，删除', async () => {
   await submit(page, '新建');
   const shown = await secrets(page, 2);
   if (shown[1].length < 20) throw new Error(`没有显示完整的加入密钥：${shown}`);
+  await dialog(page).getByRole('tab', { name: '安卓手机' }).click();
+  await dialog(page).getByRole('img', { name: '加入密钥的二维码' }).waitFor();
+  equal(await secrets(page, 1), [shown[1]], '给手机的加入密钥');
   await button(dialog(page), '完成').click();
   await row(page, `密钥-${tag}`).waitFor();
   const k = (await get(page, '/api/setup-keys')).find((x) => x.name === `密钥-${tag}`);

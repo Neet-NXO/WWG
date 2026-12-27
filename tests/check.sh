@@ -12,6 +12,7 @@
 #     mesh      多机检查：在网络命名空间里真实组网，要管理员权限
 #     ipv6      本机内核没有 IPv6 时，在虚拟机里补跑与 IPv6 有关的多机检查，要 Ubuntu 24.04
 #     cross     能不能编译到 ARM64 和 Windows；macOS 和安卓只查 Rust 代码
+#     android   安卓应用：代码检查、单元测试，编出测试签名的 apk。要有安卓 SDK，见 docs/android.md；没有时跳过
 #     package   编译并打包本机架构的安装文件，放在 target/out
 #     install   在 Debian 13 和 Ubuntu 22.04 的容器里安装、升级、换回旧版、卸载 target/out 里的文件
 #
@@ -75,8 +76,17 @@ cross() {
     cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
     for t in aarch64-apple-darwin aarch64-linux-android; do
         env "CC_${t//-/_}=$PWD/tests/stub-cc.sh" "AR_${t//-/_}=$PWD/tests/stub-cc.sh" \
-            cargo clippy -p wwg-node --locked --target "$t" -- -D warnings
+            cargo clippy -p wwg-node -p wwg-android --locked --target "$t" -- -D warnings
     done
+}
+
+android() {
+    if [ ! -d "${ANDROID_HOME-}" ]; then
+        echo "没有安卓 SDK（ANDROID_HOME），跳过"
+        return
+    fi
+    rustup target add aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+    (cd android && ./gradlew --console=plain lintRelease testDebugUnitTest assembleRelease)
 }
 
 # 在 glibc 2.28 的环境里编译，产物在 Debian 10、Ubuntu 20.04、RHEL 8 以上都能运行。
@@ -96,7 +106,7 @@ if [ -n "${WWG_STEP-}" ]; then
     exit
 fi
 
-all=(web lint unit api mesh ipv6 cross package install)
+all=(web lint unit api mesh ipv6 cross android package install)
 [ $# -gt 0 ] || set -- "${all[@]}"
 for step; do
     [[ " tools ${all[*]} release " == *" $step "* ]] || { echo "没有这一步：$step。可以写：tools ${all[*]} release" >&2; exit 2; }
