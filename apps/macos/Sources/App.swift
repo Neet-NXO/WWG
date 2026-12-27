@@ -104,6 +104,7 @@ struct MainView: View {
                 })
             }
             .navigationTitle("")
+            .toolbarBackground(.hidden, for: .windowToolbar) // macOS 15 上不藏起来，页面顶上会多一条白的
         }
     }
     /// 在页面上方提醒更新后台服务。不能包在 NavigationSplitView 外面，否则侧栏到不了窗口顶部。

@@ -129,10 +129,15 @@ pub fn rest(path: &Path) -> io::Result<()> {
     let mut l = os::Listener::bind(path)?;
     share(path)?;
     loop {
-        let mut c = l.accept()?;
+        let Ok(mut c) = l.accept() else {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            continue;
+        };
         let wait = Some(std::time::Duration::from_secs(5));
-        c.set_read_timeout(wait)?;
-        c.set_write_timeout(wait)?;
+        // 对方连上就断开时，macOS 不让再设时限。界面查看服务在不在就是这样，不能因此退出。
+        if c.set_read_timeout(wait).and(c.set_write_timeout(wait)).is_err() {
+            continue;
+        }
         let mut s = String::new();
         let _ = BufReader::new(io::Read::take(&mut c, MOST)).read_line(&mut s);
         let req: Value = serde_json::from_str(&s).unwrap_or_default();

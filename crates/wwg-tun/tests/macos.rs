@@ -166,8 +166,12 @@ fn packets_move() {
             from.send_to(b"me", a.local_addr().unwrap()).unwrap();
             if own.contains(':') {
                 // IPv6 的照样进隧道，程序把它写回去
-                let back = take(&mut t, |b| b[0] >> 4 == 6 && b[6] == 17).unwrap();
+                let mut back = take(&mut t, |b| b[0] >> 4 == 6 && b[6] == 17).unwrap();
                 assert_eq!(back[8..24], back[24..40]);
+                // 系统以为不出本机，没有算校验和
+                (back[46], back[47]) = (0, 0);
+                let c = sum(&[&back[8..40], &[0, 0, 0, 17], &back[4..6], &back[40..]]);
+                back[46..48].copy_from_slice(&c.to_be_bytes());
                 t.write(&back);
                 t.flush();
             }
@@ -193,7 +197,58 @@ fn round_trips_are_quick() {
         std::thread::sleep(Duration::from_micros(500));
         ms(t)
     };
-    println!("\n休息 0.5 毫秒：{}", half((0..200).map(nap).collect()));
+    // 安全性：参数都是调用期间有效的指针和它的长度；描述符只在这里用。
+    let event = |_| unsafe {
+        let t = Instant::now();
+        let kq = libc::kqueue();
+        let c = libc::kevent {
+            ident: 1,
+            filter: libc::EVFILT_TIMER,
+            flags: libc::EV_ADD | libc::EV_ONESHOT,
+            fflags: libc::NOTE_NSECONDS | libc::NOTE_CRITICAL,
+            data: 500_000,
+            udata: std::ptr::null_mut(),
+        };
+        let mut got = c;
+        libc::kevent(kq, &c, 1, &mut got, 1, std::ptr::null());
+        libc::close(kq);
+        ms(t)
+    };
+    let measure = |what: &str| {
+        let far = (0..100).map(|_| {
+            let t = Instant::now();
+            std::thread::sleep(Duration::from_millis(5));
+            ms(t)
+        });
+        let far = half(far.collect());
+        println!("{what}：休息 0.5 毫秒 {}；严格的定时事件 {}；休息 5 毫秒 {far}", half((0..200).map(nap).collect()), half((0..200).map(event).collect()));
+    };
+    println!();
+    measure("什么都不设");
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            // 安全性：只传标量。
+            let r = unsafe { libc::pthread_set_qos_class_self_np(libc::qos_class_t::QOS_CLASS_USER_INTERACTIVE, 0) };
+            measure(&format!("线程设为交互 {r}"));
+        });
+    });
+    #[allow(deprecated)] // 不值得为一个函数再加依赖
+    std::thread::scope(|s| {
+        s.spawn(|| {
+            let mut tier = (0xff << 16) | 1; // LATENCY_QOS_TIER_0
+            // 安全性：tier 是一个整数，长度与之一致。
+            let r = unsafe { libc::thread_policy_set(libc::mach_thread_self(), libc::THREAD_LATENCY_QOS_POLICY as _, &mut tier, 1) };
+            measure(&format!("线程不许推迟 {r}"));
+        });
+    });
+    unsafe extern "C" {
+        fn task_policy_set(task: libc::mach_port_t, flavor: u32, info: *const i32, count: u32) -> i32;
+    }
+    let tiers = [(0xff << 16) | 1, (0xfe << 16) | 1]; // TASK_BASE_QOS_POLICY：延迟、吞吐都是第 0 级
+    // 安全性：两个整数，长度与之一致。
+    #[allow(deprecated)]
+    let r = unsafe { task_policy_set(libc::mach_task_self(), 8, tiers.as_ptr(), 2) };
+    measure(&format!("进程不许推迟 {r}"));
     let app = UdpSocket::bind("0.0.0.0:0").unwrap();
     app.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
     let port = app.local_addr().unwrap().port();

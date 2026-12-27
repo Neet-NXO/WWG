@@ -27,7 +27,7 @@ expect() { local what=$1; shift; if "$@"; then ok "$what"; else bad "$what"; fi;
 json() { python3 -c "import json,sys; v=json.load(sys.stdin); print($1)"; }
 until_ok() { for _ in $(seq "$1"); do "${@:2}" > /dev/null 2>&1 && return; sleep 0.2; done; return 1; }
 via() { route -n get "$@" 2>/dev/null | awk '/interface:/{i=$2} /REJECT/{r=1} END{print r ? "reject" : i ? i : "none"}'; }
-# shellcheck disable=SC2329 # 由 trap 调用
+# shellcheck disable=SC2317,SC2329 # 由 trap 调用
 finish() {
     trap - ERR
     # macOS 自带的 bash 3.2 把空数组当作没有定义。
@@ -221,7 +221,7 @@ say "设备名" # 建立网页控制台的管理员之后才有
 setup=$(ctl web | sed -n 's/.*setup#code=\([A-Za-z0-9]*\).*/\1/p')
 curl -sfm 10 -o /dev/null -H 'X-WWG: 1' -H 'Content-Type: application/json' http://127.0.0.1:9180/api/setup \
     -d "{\"email\": \"admin@example.com\", \"password\": \"correct horse 9\", \"setup_code\": \"$setup\"}"
-# shellcheck disable=SC2329 # 由 until_ok 和 expect 调用
+# shellcheck disable=SC2317,SC2329 # 由 until_ok 和 expect 调用
 named() { dscacheutil -flushcache; case "$(dscacheutil -q host -a name "$1")" in *"$peer"*) ;; *) return 1 ;; esac; }
 until_ok 50 named nas.wwg.internal
 expect "用设备的域名访问" named nas.wwg.internal
@@ -232,6 +232,13 @@ say "开关"
 "$cli" service off
 until_ok 50 sh -c "'$cli' status --json | grep -q '\"off\": true'"
 expect "关闭之后路由和 DNS 都还原" [ "$(via "$peer")" != "$tun" ]
+pid=$(pgrep -f 'PrivilegedHelperTools/wwg')
+python3 -c "
+import socket
+for _ in range(50):
+    s = socket.socket(socket.AF_UNIX); s.connect('/var/run/wwg/sock'); s.close()"
+sleep 1
+expect "连上就断开也不会让它退出" [ "$(pgrep -f 'PrivilegedHelperTools/wwg')" = "$pid" ]
 shot 10-关闭
 "$cli" service on
 until_ok 50 ping -c1 -t1 "$peer"

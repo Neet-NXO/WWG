@@ -231,8 +231,26 @@ fn apply(kq: RawFd, c: &[libc::kevent]) -> io::Result<()> {
     }
 }
 
+/// 请系统准时叫醒。为了省电，它可能把 0.5 毫秒的休息拖成三四毫秒，每个包都因此多等，吞吐也跟着掉到几十分之一。
+/// 平时没有事做时本来就不醒来，所以不多费电。
+#[cfg(target_os = "macos")]
+fn punctual() {
+    unsafe extern "C" {
+        fn task_policy_set(task: libc::mach_port_t, flavor: u32, info: *const i32, count: u32) -> i32;
+    }
+    const TASK_BASE_QOS_POLICY: u32 = 8;
+    let tiers = [(0xff << 16) | 1, (0xfe << 16) | 1]; // LATENCY_QOS_TIER_0、THROUGHPUT_QOS_TIER_0
+    // 安全性：只读取这两个整数，个数与之一致。设不上只是慢一些。
+    #[allow(deprecated)] // 不值得为它再加依赖
+    unsafe {
+        task_policy_set(libc::mach_task_self(), TASK_BASE_QOS_POLICY, tiers.as_ptr(), 2);
+    }
+}
+
 impl Poller {
     pub fn new() -> io::Result<Poller> {
+        #[cfg(target_os = "macos")]
+        punctual();
         // 安全性：不带参数的系统调用；返回的描述符没有别人持有。
         let kq = unsafe {
             let fd = libc::kqueue();
