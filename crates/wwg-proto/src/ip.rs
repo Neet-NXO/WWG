@@ -148,6 +148,23 @@ pub fn checksum(src: IpAddr, dst: IpAddr, proto: u8, body: &[u8]) -> u16 {
     finish(sum(body, s + proto as u64 + body.len() as u64))
 }
 
+/// 重新计算传输层校验和（TCP、UDP、ICMPv6）。系统发给自己的包，常常没有算好就交出来。
+pub fn seal(pkt: &mut [u8]) -> Option<()> {
+    let i = parse(pkt).filter(|i| !i.frag)?;
+    let at = i.l4
+        + match i.proto {
+            TCP => 16,
+            UDP => 6,
+            ICMP6 => 2,
+            _ => return None,
+        };
+    pkt.get_mut(at..at + 2).filter(|_| at + 2 <= i.len)?.fill(0);
+    let c = checksum(i.src, i.dst, i.proto, &pkt[i.l4..i.len]);
+    // 0 与 0xffff 等价，而 UDP 用 0 表示没有校验和。
+    pkt[at..at + 2].copy_from_slice(&if c == 0 { 0xffff } else { c }.to_be_bytes());
+    Some(())
+}
+
 /// 把 pkt[at..at + 2] 改成 new，并更新 sum_at 处的校验和。base 是校验范围的起点：
 /// 字段落在奇数位置时，它的两个字节分属两个 16 位字，要按交换后的值计算。
 fn patch(pkt: &mut [u8], base: usize, sum_at: usize, at: usize, new: u16) -> Option<()> {
@@ -480,6 +497,23 @@ pub(crate) mod tests {
         let mut p = make("fd09::1", "fd09::2", TCP, &syn);
         assert!(clamp_mss(&mut p, 1300) && set_window(&mut p, 777));
         assert_eq!(be16(&p, 56), Some(0x7C02));
+    }
+
+    #[test]
+    fn seals() {
+        let udp = [0, 53, 1, 0, 0, 11, 7, 7, 1, 2, 3];
+        for ((a, b), proto, body) in [(V4, UDP, &udp[..]), (V6, UDP, &udp), (V6, TCP, &segment(2, &[], b"x")), (V6, ICMP6, &[128, 0, 9, 9, 0, 1, 0, 2])] {
+            let mut p = make(a, b, proto, body);
+            p.extend([7; 5]); // 填充不算
+            assert!(seal(&mut p).is_some());
+            let i = parse(&p).unwrap();
+            assert_eq!(checksum(i.src, i.dst, proto, &p[i.l4..i.len]), 0);
+        }
+        // 太短的、分片的不动
+        let mut short = make(V6.0, V6.1, 59, &udp[..6]);
+        short[6] = UDP;
+        assert!(seal(&mut short).is_none());
+        assert!(seal(&mut make(V6.0, V6.1, 44, &[&[UDP, 0, 0, 1, 0, 0, 0, 1][..], &udp].concat())).is_none());
     }
 
     #[test]

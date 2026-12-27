@@ -20,6 +20,8 @@ mod tx;
 
 pub use net::Net;
 pub use sys::Waker;
+#[cfg(target_vendor = "apple")]
+pub use sys::nap;
 pub use tls::{date, pem, self_signed, server as tls_server};
 pub use tx::{TooBig, Tx, TxStats};
 
@@ -92,10 +94,22 @@ pub struct NetOpts {
     pub cert: Option<(PathBuf, PathBuf)>,
     /// TLS 连接时按公共根证书严格校验对方。默认不校验：安全性由内层会话保证。
     pub verify: bool,
+    /// 去往各处走哪张物理网卡，见 [`Net::set_paths`]。
+    #[cfg(target_vendor = "apple")]
+    pub paths: sys::Paths,
 }
 impl Default for NetOpts {
     fn default() -> Self {
         let buffer = if wwg_base::SMALL { 4 << 20 } else { 16 << 20 };
-        NetOpts { mark: 0, protect: None, device: None, buffer, cert: None, verify: false }
+        NetOpts {
+            mark: 0,
+            protect: None,
+            device: None,
+            buffer,
+            cert: None,
+            verify: false,
+            #[cfg(target_vendor = "apple")]
+            paths: Default::default(),
+        }
     }
 }

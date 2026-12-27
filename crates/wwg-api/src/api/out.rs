@@ -17,7 +17,7 @@ use std::time::Instant;
 
 const FILE: &str = "outbox.json";
 /// 有了新的事，等这么久再送，一次改动产生的几条就能放在一起。
-const GATHER: Duration = Duration::from_millis(if cfg!(test) { 50 } else { 2000 });
+const GATHER: Duration = Duration::from_millis(if cfg!(test) { 300 } else { 2000 });
 /// 没有送到时，先等这么久，以后每次是上次的四倍，最多约 43 分钟。
 const FIRST: Duration = Duration::from_millis(if cfg!(test) { 200 } else { 10_000 });
 /// 一次最多取这么多条。

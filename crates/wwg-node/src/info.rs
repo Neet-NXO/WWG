@@ -45,7 +45,33 @@ pub fn running(look: &[String]) -> Vec<String> {
     found.sort();
     found
 }
-#[cfg(not(target_os = "linux"))]
+/// 这些可执行文件里，哪些正在运行。
+#[cfg(target_os = "macos")]
+pub fn running(look: &[String]) -> Vec<String> {
+    use std::collections::BTreeSet;
+    use std::os::unix::ffi::OsStrExt;
+    if look.is_empty() {
+        return vec![];
+    }
+    let mut pids = vec![0i32; 8192];
+    // 安全性：按实际长度传入缓冲区，写入的个数不超过它。
+    let n = unsafe { libc::proc_listallpids(pids.as_mut_ptr().cast(), size_of_val(&pids[..]) as i32) };
+    let mut path = [0u8; libc::PROC_PIDPATHINFO_MAXSIZE as usize];
+    let all: BTreeSet<Vec<u8>> = pids[..n.clamp(0, 8192) as usize]
+        .iter()
+        .filter_map(|&pid| {
+            // 安全性：同上。
+            let n = unsafe { libc::proc_pidpath(pid, path.as_mut_ptr().cast(), path.len() as u32) };
+            (n > 0).then(|| path[..n as usize].to_vec())
+        })
+        .collect();
+    // 控制台里写的可能是符号链接，系统给出的是最终的位置。
+    let hit = |p: &&String| std::fs::canonicalize(p).is_ok_and(|p| all.contains(p.as_os_str().as_bytes()));
+    let mut found: Vec<String> = look.iter().filter(hit).cloned().collect();
+    found.sort();
+    found
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 pub fn running(_: &[String]) -> Vec<String> {
     vec![]
 }
@@ -70,18 +96,64 @@ fn release(text: &str) -> String {
 fn mac(name: &str) -> Mac {
     read(&format!("/sys/class/net/{name}/address")).parse().unwrap_or(Mac([0; 6]))
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(target_os = "macos")]
+fn system() -> (String, String, String) {
+    let read = |key: &std::ffi::CStr| {
+        let (mut b, mut n) = ([0u8; 128], 127);
+        // 安全性：最多写 127 字节，末尾总有一个零。
+        let ok = unsafe { libc::sysctlbyname(key.as_ptr(), b.as_mut_ptr().cast(), &mut n, std::ptr::null_mut(), 0) } == 0;
+        if ok { std::ffi::CStr::from_bytes_until_nul(&b).map_or(String::new(), |s| s.to_string_lossy().into()) } else { String::new() }
+    };
+    let o = std::process::Command::new("/usr/sbin/ioreg").args(["-rd1", "-c", "IOPlatformExpertDevice"]).output();
+    let text = o.map_or(String::new(), |o| String::from_utf8_lossy(&o.stdout).into());
+    let serial = text.lines().find_map(|l| l.trim().strip_prefix("\"IOPlatformSerialNumber\" = ")).unwrap_or("").trim_matches('"');
+    (format!("macOS {}", read(c"kern.osproductversion")), read(c"kern.osrelease"), serial.into())
+}
+#[cfg(target_os = "macos")]
+fn mac(name: &str) -> Mac {
+    let (mut head, mut out) = (std::ptr::null_mut(), [0; 6]);
+    // 安全性：getifaddrs 成功后给出一条以空指针结尾的链表，用完释放；AF_LINK 的地址是 sockaddr_dl，
+    // 名称之后是 sdl_alen 字节的网卡地址，都在 sdl_len 以内。
+    unsafe {
+        if libc::getifaddrs(&mut head) != 0 {
+            return Mac(out);
+        }
+        let mut p = head;
+        while let Some(i) = p.as_ref() {
+            p = i.ifa_next;
+            if i.ifa_addr.is_null() || (*i.ifa_addr).sa_family as i32 != libc::AF_LINK || std::ffi::CStr::from_ptr(i.ifa_name).to_bytes() != name.as_bytes() {
+                continue;
+            }
+            let a = i.ifa_addr.cast::<libc::sockaddr_dl>();
+            if (*a).sdl_alen == 6 {
+                let at = std::mem::offset_of!(libc::sockaddr_dl, sdl_data) + (*a).sdl_nlen as usize;
+                std::ptr::copy_nonoverlapping(a.cast::<u8>().add(at), out.as_mut_ptr(), 6);
+            }
+        }
+        libc::freeifaddrs(head);
+    }
+    Mac(out)
+}
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn system() -> (String, String, String) {
     (std::env::consts::OS.into(), String::new(), String::new())
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn mac(_: &str) -> Mac {
     Mac([0; 6])
 }
 
-#[cfg(all(test, target_os = "linux"))]
+#[cfg(all(test, any(target_os = "linux", target_os = "macos")))]
 mod tests {
     use super::*;
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn knows_this_mac() {
+        let i = collect(&[("en0".into(), [10, 0, 0, 1].into(), 24), ("none".into(), [10, 0, 0, 2].into(), 24)]);
+        assert!(i.os.starts_with("macOS ") && i.os.len() > 8 && i.kernel.contains('.') && !i.serial.is_empty(), "{i:?}");
+        assert!(i.nics[0].2 != Mac([0; 6]) && i.nics[1].2 == Mac([0; 6]), "{i:?}");
+    }
+    #[cfg(target_os = "linux")]
     #[test]
     fn names_the_distribution() {
         assert_eq!(release("PRETTY_NAME=\"Ubuntu 24.04.1 LTS\"\nNAME=\"Ubuntu\"\nVERSION_ID=\"24.04\"\n"), "Ubuntu 24.04");

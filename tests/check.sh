@@ -42,7 +42,7 @@ web() { (cd web && npm ci && npm test); }
 
 lint() {
     cargo fmt --check
-    shellcheck dist/*.sh tests/*.sh tests/*/*.sh
+    shellcheck dist/*.sh tests/*.sh tests/*/*.sh apps/*/*.sh
     cargo clippy --workspace --all-targets --locked -- -D warnings
 }
 

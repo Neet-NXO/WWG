@@ -2,6 +2,8 @@
 use crate::{Tun, sys};
 use std::io;
 use std::net::IpAddr;
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+use wwg_base::NOT_PUBLIC;
 use wwg_base::Prefix;
 
 /// 想要的状态。全部为空（`Default`）等于还原。
@@ -76,6 +78,7 @@ pub struct Host(sys::Host, Option<NetConf>);
 
 impl Host {
     /// 在 Linux 上顺便清理上次崩溃留下的防火墙规则、内核开关和 DNS 设置；路由规则等第一次 apply 时再换掉。
+    /// 在 macOS 上全部等到第一次 apply。
     pub fn new(tun: &Tun) -> io::Result<Host> {
         sys::Host::new(tun.name()).map(|h| Host(h, None))
     }
@@ -96,11 +99,29 @@ impl Host {
 }
 impl Drop for Host {
     fn drop(&mut self) {
-        // 只有 Linux 上留下的东西能由下次启动清理。
-        if !(cfg!(target_os = "linux") && std::thread::panicking()) {
+        // 只有这两个系统上留下的东西能由下次启动清理。
+        if !(cfg!(any(target_os = "linux", target_os = "macos")) && std::thread::panicking()) {
             let _ = self.0.apply(&NetConf::default());
         }
     }
+}
+
+/// 从隧道来的包依次匹配的目的网段，以及放行时要不要伪装；None 表示丢弃。没有匹配上的也丢弃。
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub(crate) fn verdicts(v6: bool, to: &[Forward], near: &[Prefix]) -> Vec<(Prefix, Option<bool>)> {
+    let mut list: Vec<_> = to.iter().map(|f| (f.to, Some(f.masquerade))).collect();
+    // 网段重叠时以更具体的为准，所以长的排在前面。
+    list.sort_by_key(|x| std::cmp::Reverse(x.0.len));
+    if let Some(at) = list.iter().position(|x| x.0.is_default()) {
+        // 获准当出口，不等于获准访问它所在的内网。IPv6 地址常常是单独分配的，看不出网段，局域网都按 /64 算。
+        let near = near.iter().map(|p| if v6 { Prefix::new(p.addr, p.len.min(64)) } else { *p });
+        let near = near.filter(|p| !NOT_PUBLIC.iter().any(|n| n.covers(p)) && *p != Prefix::host(p.addr));
+        let mut deny: Vec<Prefix> = NOT_PUBLIC.into_iter().chain(near).filter(|p| p.is_ipv4() != v6).collect();
+        deny.sort_unstable();
+        deny.dedup();
+        list.splice(at..at, deny.into_iter().map(|p| (p, None)));
+    }
+    list
 }
 
 /// 收集各步的错误，最后合成一个。

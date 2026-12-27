@@ -646,6 +646,14 @@ impl Core {
                     }
                     return r.filter(|x| *x).map(|_| ((DESK, 0), crate::chan::MTU + head));
                 }
+                // 苹果的系统把发给本机 IPv6 隧道地址的包也送进隧道，要还给它。
+                if cfg!(target_vendor = "apple") && head == 0 && dst_of(f).is_some_and(|a| access.mine(a)) {
+                    let mut b = Buf::new();
+                    b.extend_from_slice(f);
+                    ip::seal(&mut b);
+                    back.push(b);
+                    return None;
+                }
                 let p = if head == 0
                     && let Some(p) = access.lender(f, lpm)
                 {
@@ -1153,6 +1161,8 @@ fn nap(secs: f64) {
         // 安全性：只读取 ts，第二个参数允许为空。
         unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_vendor = "apple")]
+    wwg_carrier::nap(secs);
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
     std::thread::sleep(std::time::Duration::from_secs_f64(secs));
 }

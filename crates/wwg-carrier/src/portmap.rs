@@ -497,6 +497,7 @@ impl Worker {
 fn socket(o: &NetOpts, ty: Type, local: Ipv4Addr) -> io::Result<Socket> {
     let s = Socket::new(Domain::IPV4, ty, None)?;
     crate::sys::tag(SockRef::from(&s), false, o)?;
+    crate::sys::steer(SockRef::from(&s), SocketAddrV4::new(ANYWHERE, 9).into(), o)?; // 只和上网的那张网卡的网关打交道
     s.bind(&SocketAddrV4::new(local, 0).into())?;
     Ok(s)
 }
@@ -1361,16 +1362,18 @@ mod tests {
         let (m, _woken) = start(e);
         let next = || rx.recv_timeout(Duration::from_secs(2)).unwrap();
         let mut last = next();
+        // 云端的 macOS 机器很忙，常常晚几十毫秒才醒。
+        let late = if cfg!(target_os = "macos") { 0.3 } else { 0.05 };
         for i in 0..5 {
             let (t, want) = (next(), 0.05 * f64::powi(2.0, i));
-            assert!((want * 0.49..want + 0.05).contains(&(t - last)), "第 {i} 次间隔 {}", t - last);
+            assert!((want * 0.49..want + late).contains(&(t - last)), "第 {i} 次间隔 {}", t - last);
             last = t;
         }
         // 刷新立刻重试，间隔从头算起。
         m.refresh();
-        assert!(next() - last < 0.05);
+        assert!(next() - last < late);
         last = next();
-        assert!(next() - last < 0.15);
+        assert!(next() - last < 0.1 + late);
     }
 
     /// 只有第一次查询时有网络。

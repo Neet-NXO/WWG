@@ -69,6 +69,12 @@ impl Net {
         })
     }
 
+    /// 系统的路由表里不经隧道的部分：网段和网卡编号，编号为 0 时听系统的。从此承载只走这些网卡，哪怕隧道的路由
+    /// 盖住了对端；都到不了的报不可达。网络变化时要重新设，已经建立的流不受影响。
+    #[cfg(target_vendor = "apple")]
+    pub fn set_paths(&mut self, list: Vec<(Prefix, u32)>) {
+        self.opts.paths.set(list);
+    }
     /// 端口为 0 时用加密随机数在 1024–65535 里选。IPv6 套接字只收 IPv6。
     pub fn open_udp(&mut self, bind: SocketAddr) -> io::Result<SockId> {
         let udp = pick_port(bind, |at| sys::Udp::bind(at, &self.opts))?;
@@ -121,6 +127,7 @@ impl Net {
             _ => return Err(ErrorKind::InvalidInput.into()),
         };
         let s = self.tcp(to)?;
+        sys::steer(SockRef::from(&s), to, &self.opts)?;
         match s.connect(&to.into()) {
             Err(e) if !sys::pending(&e) => return Err(e),
             _ => {}
@@ -197,6 +204,7 @@ impl Net {
     pub fn source(&self, to: SocketAddr) -> Option<IpAddr> {
         let s = Socket::new(Domain::for_address(to), Type::DGRAM, Some(Protocol::UDP)).ok()?;
         sys::tag(SockRef::from(&s), to.is_ipv6(), &self.opts).ok()?;
+        sys::steer(SockRef::from(&s), to, &self.opts).ok()?;
         s.connect(&to.into()).ok()?;
         s.local_addr().ok()?.as_socket().map(|a| a.ip())
     }
@@ -404,6 +412,7 @@ impl Net {
     }
     fn welcome(&mut self, listener: SockId, sock: TcpStream, peer: SocketAddr, tls: Option<Arc<ServerConfig>>) -> io::Result<()> {
         sock.set_nonblocking(true)?;
+        sys::steer(SockRef::from(&sock), peer, &self.opts)?;
         sys::tune(&sock);
         self.make_room(peer.ip());
         let tls = tls.map(ServerConnection::new).transpose().map_err(io::Error::other)?.map(Into::into);
@@ -497,8 +506,11 @@ mod tests {
             }
         }
         assert!(most > 5, "{most}");
-        // 都处理完之后不再定时醒来。
-        n.wait(0.01);
+        // 都处理完之后不再定时醒来。应答被对方确认时，有的系统还会再通知一次。
+        let t = now();
+        while now() - t < 0.1 {
+            n.wait(0.02);
+        }
         assert!(n.hands.is_empty());
         let t = now();
         n.wait(0.05);

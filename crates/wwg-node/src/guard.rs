@@ -41,8 +41,12 @@ pub struct Access {
     pub names: HashMap<IpAddr, Vec<(String, f64)>>,
 }
 impl Access {
+    /// 本机的隧道地址，或借来的地址。
+    pub fn mine(&self, a: IpAddr) -> bool {
+        self.own.contains(&a) || self.loans.iter().any(|l| l.0 == a)
+    }
     pub fn allows(&self, dst: IpAddr) -> bool {
-        self.open || self.own.contains(&dst) || self.loans.iter().any(|l| l.0 == dst) || self.nets.iter().any(|n| n.contains(dst)) || self.outside(dst)
+        self.open || self.mine(dst) || self.nets.iter().any(|n| n.contains(dst)) || self.outside(dst)
     }
     /// 可以经本机去那里上网。
     fn outside(&self, dst: IpAddr) -> bool {

@@ -97,6 +97,35 @@ fn run(name: &str, args: &[&str]) -> Result<String, String> {
     out.map(|o| String::from_utf8_lossy(&o).into_owned()).map_err(|_| "太久没有结束".into())
 }
 
+/// 逐条运行命令，把输出接在一起。
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn outputs(list: &[&str]) -> Vec<(String, Result<String, String>)> {
+    let one = |line: &&str| {
+        let words: Vec<&str> = line.split(' ').collect();
+        (line.to_string(), run(words[0], &words[1..]))
+    };
+    list.iter().map(one).collect()
+}
+#[cfg(target_os = "macos")]
+fn system() -> String {
+    const RUN: [&str; 11] = [
+        "sw_vers",
+        "uname -a",
+        "uptime",
+        "ifconfig",
+        "netstat -rn",
+        "netstat -ibn",
+        "scutil --dns",
+        "scutil --proxy",
+        "sysctl net.inet.ip.forwarding net.inet6.ip6.forwarding net.inet.ip.scopedroute",
+        "pfctl -s all",
+        "pfctl -a com.apple/* -s rules",
+    ];
+    let me = std::process::id();
+    let own = format!("ps -o pid,rss,vsz,time,%cpu,command -p {me}");
+    let runs = outputs(&RUN).into_iter().chain(outputs(&[&own]));
+    runs.map(|(what, r)| format!("## {what}\n{}\n\n", r.unwrap_or_else(|e| format!("（{e}）")).trim_end())).collect()
+}
 #[cfg(target_os = "linux")]
 fn system() -> String {
     const FILES: [&str; 6] = ["/etc/os-release", "/proc/version", "/proc/uptime", "/proc/loadavg", "/etc/resolv.conf", "/proc/self/status"];
@@ -113,18 +142,25 @@ fn system() -> String {
     ];
     let files = FILES.map(|f| (format!("cat {f}"), std::fs::read_to_string(f).map_err(|e| e.to_string())));
     let open = ("打开的文件和套接字".into(), std::fs::read_dir("/proc/self/fd").map(|d| d.count().to_string()).map_err(|e| e.to_string()));
-    let runs = RUN.map(|line| {
-        let words: Vec<&str> = line.split(' ').collect();
-        (line.to_string(), run(words[0], &words[1..]))
-    });
+    let runs = outputs(&RUN);
     files.into_iter().chain([open]).chain(runs).map(|(what, r)| format!("## {what}\n{}\n\n", r.unwrap_or_else(|e| format!("（{e}）")).trim_end())).collect()
 }
-#[cfg(not(target_os = "linux"))]
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn system() -> String {
     format!("{} {}\n", std::env::consts::OS, std::env::consts::ARCH)
 }
 
+/// 由 launchd 运行时，日志在文件里，含上次启动以前的。
+#[cfg(target_os = "macos")]
+fn journal(lines: u32) -> Option<String> {
+    let file = crate::service::mac::log("wwg");
+    let daemon = std::env::var_os("XPC_SERVICE_NAME").is_some_and(|n| n.to_string_lossy().starts_with("io.github.neet-nxo.wwg"));
+    let text = std::fs::read_to_string(file).ok().filter(|_| daemon)?;
+    let all: Vec<&str> = text.lines().collect();
+    Some(all[all.len().saturating_sub(lines as usize)..].join("\n") + "\n")
+}
 /// 由 systemd 运行时，日志在它那里，含上次启动以前的。
+#[cfg(not(target_os = "macos"))]
 fn journal(lines: u32) -> Option<String> {
     std::env::var_os("JOURNAL_STREAM")?;
     let group = std::fs::read_to_string("/proc/self/cgroup").ok()?;

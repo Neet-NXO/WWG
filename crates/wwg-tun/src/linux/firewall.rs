@@ -2,6 +2,7 @@
 use super::netlink::{Msg, Netlink};
 use crate::Forward;
 use crate::cmd::{exists, run};
+use crate::net::verdicts;
 use std::io;
 use std::net::IpAddr;
 use std::time::{Duration, Instant};
@@ -156,23 +157,6 @@ fn delete(tool: Tool, name: &str, v6: bool) -> io::Result<()> {
         }
     }
     r
-}
-
-/// 从隧道来的包依次匹配的目的网段，以及放行时要不要伪装；None 表示丢弃。没有匹配上的也丢弃。
-fn verdicts(v6: bool, to: &[Forward], near: &[Prefix]) -> Vec<(Prefix, Option<bool>)> {
-    let mut list: Vec<_> = to.iter().map(|f| (f.to, Some(f.masquerade))).collect();
-    // 网段重叠时以更具体的为准，所以长的排在前面。
-    list.sort_by_key(|x| std::cmp::Reverse(x.0.len));
-    if let Some(at) = list.iter().position(|x| x.0.is_default()) {
-        // 获准当出口，不等于获准访问它所在的内网。IPv6 地址常常是单独分配的，看不出网段，局域网都按 /64 算。
-        let near = near.iter().map(|p| if v6 { Prefix::new(p.addr, p.len.min(64)) } else { *p });
-        let near = near.filter(|p| !NOT_PUBLIC.iter().any(|n| n.covers(p)) && *p != Prefix::host(p.addr));
-        let mut deny: Vec<Prefix> = NOT_PUBLIC.into_iter().chain(near).filter(|p| p.is_ipv4() != v6).collect();
-        deny.sort_unstable();
-        deny.dedup();
-        list.splice(at..at, deny.into_iter().map(|p| (p, None)));
-    }
-    list
 }
 
 /// 以借出的地址为来源的包可以去哪里：公网，以及列出的内网。它就是公网上的一台机器，因此不排除本机直连的公网网段。

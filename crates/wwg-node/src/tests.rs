@@ -733,7 +733,9 @@ mod streams {
         b.send_message(pb, b"awake");
         until("醒来后的消息", &mut a, &mut b, 9.0, |a, _| a.notes.iter().any(|n| matches!(n, Note::Message { data, .. } if data == b"awake")));
         assert!(old.is_some() && boot(&b, pb) == old);
-        // 睡过了保留会话的期限
+        // 睡过了保留会话的期限。先等对方的确认都到了：跳过之后才到的话，就算是刚有过往来
+        let quiet = now() + 0.3;
+        until("安静", &mut a, &mut b, 9.0, |_, _| now() > quiet);
         b.jumped(now(), 4000.0, 4000.0);
         until("忘掉", &mut a, &mut b, 9.0, |_, b| boot(b, pb).is_none());
         a.jumped(now(), 4000.0, 3000.0);

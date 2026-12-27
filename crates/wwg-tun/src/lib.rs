@@ -16,7 +16,7 @@ mod plan;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as sys;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod apple;
 #[cfg(target_os = "macos")]
 use apple as sys;
@@ -35,8 +35,10 @@ pub use net::{Exit, Forward, Host, NetConf};
 #[cfg(any(target_os = "android", target_os = "ios"))]
 pub use plan::Plan;
 use std::io;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use sys::on_change;
+#[cfg(target_os = "macos")]
+pub use sys::{clean, paths};
 #[cfg(windows)]
 pub use windows::addresses;
 use wwg_base::{Buf, Watch};

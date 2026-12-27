@@ -235,11 +235,12 @@ fn two_step_login() {
     w.is("POST", "/api/wwg/totp", json!({"password": "x"}), 422);
     let t = w.is("POST", "/api/wwg/totp", json!({"password": PASS}), 200);
     assert!(t["uri"].as_str().unwrap().starts_with("otpauth://totp/"));
+    // 只取一次时间：测试途中换到下一个 30 秒，“刚用过的”就不是同一个了。
+    let start = Time::now().0 as u64 / 30_000;
     let code = |skew: u64| {
         let st = n.api.store.get().unwrap();
         let t = st.users.values().next().unwrap().totp.clone().unwrap();
-        let step = Time::now().0 as u64 / 30_000 + skew;
-        format!("{:06}", crate::auth::code_at(&crate::util::unhex(&t.secret).unwrap(), step))
+        format!("{:06}", crate::auth::code_at(&crate::util::unhex(&t.secret).unwrap(), start + skew))
     };
     w.is("POST", "/api/wwg/totp/confirm", json!({"code": "000000x"}), 422);
     let saved = w.is("POST", "/api/wwg/totp/confirm", json!({"code": code(0)}), 200);

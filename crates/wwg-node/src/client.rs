@@ -238,6 +238,11 @@ pub fn raise_files() {
 }
 
 /// 服务被强行终止后，清除它留在本机的路由、防火墙规则和 DNS 设置。正常退出时不需要。
+#[cfg(target_os = "macos")]
+pub fn clean(_: &Path) -> io::Result<()> {
+    wwg_tun::clean() // 留下了什么都有记录，不必再建一张网卡
+}
+#[cfg(not(target_os = "macos"))]
 pub fn clean(state: &Path) -> io::Result<()> {
     let prefs = Dir::open(state)?.prefs()?;
     let mode = if prefs.tap { Mode::Tap } else { Mode::Tun };
@@ -300,6 +305,10 @@ impl Node {
             }
         }
         let api = Api::open(&o.socket, core.net.waker())?;
+        #[cfg(target_os = "macos")]
+        if o.socket == crate::api::default_path("wwg") {
+            let _ = crate::api::share(&o.socket); // 做不到时仍可以用 sudo
+        }
         let dns = match &o.app {
             Some(a) => {
                 let s = a.system.clone();
@@ -353,7 +362,7 @@ impl Node {
             quit: false,
         };
         // 没有通知也能工作，只是换网络后发现得晚一些。手机上由应用通知。
-        #[cfg(target_os = "linux")]
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
         if n.app.is_none() {
             let h = n.handle();
             let _ = wwg_tun::on_change(move || h.network_changed());
@@ -637,6 +646,7 @@ impl Node {
     }
     /// 看看本机的地址或默认出口变了没有；变了就重新验证各条路径。
     fn scan(&mut self, t: f64) {
+        self.steer();
         let tun = self.core.tun.as_ref().map(|x| x.name().to_string());
         let mut list = addresses();
         list.retain(|x| Some(&x.0) != tun.as_ref());
@@ -668,6 +678,11 @@ impl Node {
         self.ask_nat(t);
         self.report();
         self.publish();
+    }
+    /// 告诉承载，不经隧道时去往各处走哪张网卡。别的系统靠标记，不用逐个指定。
+    fn steer(&mut self) {
+        #[cfg(target_os = "macos")]
+        self.core.net.set_paths(wwg_tun::paths(self.core.tun.as_ref().map_or("", |x| x.name())));
     }
     /// 清理过时的记录。
     fn tidy(&mut self, t: f64) {
@@ -1352,6 +1367,7 @@ impl Node {
             let tun = Tun::open(&Config { name: self.prefs.tun.clone(), mode, mtu: crate::chan::MTU as u16, mac })?;
             self.host = Some(Host::new(&tun)?);
             self.core.set_tun(tun, self.prefs.tap)?;
+            self.steer(); // 要赶在路由指向隧道之前
             if self.prefs.tap {
                 self.core.set_mac(mac);
             }
