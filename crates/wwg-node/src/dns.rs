@@ -330,8 +330,9 @@ fn hold<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 impl Dns {
-    pub fn new(waker: Waker) -> Dns {
-        Dns::with(waker, Servers::new(servers))
+    /// list 给出系统使用的服务器，见 [`servers`]。
+    pub fn new(waker: Waker, list: impl Fn(bool) -> Vec<SocketAddr> + Send + Sync + 'static) -> Dns {
+        Dns::with(waker, Servers::new(list))
     }
     fn with(waker: Waker, servers: Servers) -> Dns {
         let (out, answers) = channel();
@@ -551,7 +552,7 @@ fn serve(mut s: TcpStream, work: &Work) -> io::Result<()> {
 
 /// 本机系统使用的 DNS 服务器。每次都重新读：换网络时它会变。
 /// systemd-resolved 会按域名把查询交还给本程序，beyond 为真时跳过它，直接用它背后的服务器。
-fn servers(beyond: bool) -> Vec<SocketAddr> {
+pub fn servers(beyond: bool) -> Vec<SocketAddr> {
     let read = |p: &str| listed(&std::fs::read_to_string(p).unwrap_or_default());
     let list = read("/etc/resolv.conf");
     let stub = |a: &SocketAddr| a.ip() == IpAddr::from(Ipv4Addr::new(127, 0, 0, 53));

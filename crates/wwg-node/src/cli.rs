@@ -534,7 +534,7 @@ fn serve(p: &Paths, role: Role) -> Outcome {
         prefs.offer.relay = true;
         d.save_prefs(&prefs).map_err(fail)?;
     }
-    let n = client::Node::new(client::Options { state: p.state.clone(), socket: p.socket.clone(), headless }).map_err(fail)?;
+    let n = client::Node::new(client::Options { state: p.state.clone(), socket: p.socket.clone(), headless, app: None }).map_err(fail)?;
     service::catch(n.waker());
     service::notify("READY=1");
     n.run(service::stopping).map_err(|e| e.to_string())

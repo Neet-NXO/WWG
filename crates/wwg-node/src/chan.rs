@@ -113,6 +113,8 @@ pub struct Chan {
     pub test: Option<Box<crate::test::Test>>,
     /// 应对端要求正在发送的测试负载。
     pub serving: Option<Box<crate::test::Gen>>,
+    /// 正在请对端停下，不再发测试负载。
+    pub halt: Option<crate::test::Halt>,
     /// 以太头的处理。TAP 模式从一开始就有；TUN 模式只在对端转来桥接的帧时才建立。
     pub ether: Option<Box<Ether>>,
     pub tap: bool,
@@ -167,6 +169,7 @@ impl Chan {
             load: Load::default(),
             test: None,
             serving: None,
+            halt: None,
             ether: None,
             tap: false,
         };

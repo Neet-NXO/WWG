@@ -1508,6 +1508,53 @@ def console_dns(say, lab, net, m):
 
 
 @mesh
+def app(say, lab, net, m):
+    """节点在手机应用里运行：网卡由应用建立，承载绕开隧道，域名经原来的网络解析，在同一个进程里反复开关。"""
+    site = net.site("ctl").hosts[0]
+    c = m.control(site, "--host", "ctl.example")
+    near, far = Names(net.site("near").hosts[0], "192.0.2.1"), Names(net.site("far").hosts[0], "192.0.2.2")
+    web, sx, sp = Echo(net.site("web").hosts[0]), net.site("x", nat=3), net.site("p", nat=3)
+    x = m.join(sx.hosts[0], "x")
+    x.resolv.write_text(f"nameserver {far.at}\n")
+    p = m.phone(sp.hosts[0], "pixel-8-pro", PHONE_DNS=near.at, PHONE_HOSTS=f"ctl.example={site.ip4[0]}")
+    p.wwg("join", c.code("--auto"))
+    p.reach(x)
+    check(x.peer("pixel-8-pro"), "应当用应用给出的设备名")
+    check("应用解析 ctl.example" in p.log.read_text(), "控制器的域名应当由应用解析")
+    check(p.status()["tun"].startswith("phone"), "网卡应当是应用建立的")
+    until("直连", lambda: not p.path(x)["relay"])
+    # 全局出口：承载自己不能进隧道
+    x.wwg("offer", "--exit4")
+    until("宣告出口", lambda: "x" in c.wwg("pending"))
+    c.wwg("exit", "approve", "x")
+    until("看到出口", lambda: "仅 IPv4" in p.wwg("exit"))
+    p.wwg("exit", "use", "x")
+    until("走出口", lambda: ask(p.ns, web.at, 1) == sx.public4)
+    near.seen.clear()
+    eq((lookup(p.ns, servers(p)[0]), near.seen), (({"192.0.2.2"}, False), []), "用出口时的解析")
+    eq(p.ping(x, 10, 0.1)[0], 10, "用出口时到成员的连接")
+    p.wwg("exit", "off")
+    until("不走出口", lambda: ask(p.ns, web.at, 1) == sp.public4)
+    # 启用控制台后由本程序解析，隧道以外的域名问原来的网络。系统的 DNS 已经指向本程序，不能再去读它。
+    ui = c.console()
+    everyone(ui)
+    until("由本程序解析", lambda: servers(p) and servers(p)[0] not in (near.at, far.at), 10)
+    at, domain = servers(p)[0], ui("GET", "/accounts")[0]["settings"]["dns_domain"]
+    eq(lookup(p.ns, at, f"x.{domain}"), ({x.addr()}, False), "设备域名")
+    eq((lookup(p.ns, at), lookup(p.ns, at, "big.example.com", tcp=True)), (({"192.0.2.1"}, False),) * 2, "其余的域名")
+    eq(ui.peer("pixel-8-pro")["os"], "Android 15", "控制台里的系统版本")
+    # 应用里的开关
+    for i in range(3):
+        p.wwg("stop")
+        until("停下", lambda: p.log.read_text().count("停下之后的线程：phone、monitor\n") == i + 1, 12)
+        until("重新开始", lambda: p.wwg("status", ok=False).returncode == 0)
+        again = p.reach(x, 10)
+    made = p.log.read_text().count("应用建立了")
+    check(p.wwg("set", "tap=true", ok=False).returncode, "手机上不能用二层模式")
+    say(f"建网卡 {made} 次；关掉再打开后 {again:.1f} s 连通，没有残留的线程；出口、DNS、设备名都正常")
+
+
+@mesh
 def console_paths(say, lab, net, m):
     """控制台里设的内网和出口：几台设备都能转发时用优先的，断了换下一台，回来再换回去；路由表各走各的。"""
     c = m.control(net.site("ctl").hosts[0])

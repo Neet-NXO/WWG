@@ -9,7 +9,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel};
 use std::time::Duration;
 
-use socket2::{Domain, Socket, Type};
+use crate::NetOpts;
+use socket2::{Domain, SockRef, Socket, Type};
 use wwg_base::{now, rand_range, random, random_below};
 
 /// 请求的租期，秒。程序异常退出后，路由器上的映射最多再留这么久。
@@ -35,10 +36,10 @@ struct Shared {
 }
 
 impl Mapper {
-    /// 为本机 0.0.0.0 上的 UDP 端口 local_port 申请映射并一直续约。mark 是套接字的 fwmark，使这些包不进隧道，
-    /// 0 为不设，只在 Linux 和安卓上有作用。外部地址每次变化后，在工作线程里调用 wake。
-    pub fn start(local_port: u16, mark: u32, wake: impl Fn() + Send + 'static) -> Mapper {
-        Mapper::spawn(local_port, Env::system(mark), wake)
+    /// 为本机 0.0.0.0 上的 UDP 端口 local_port 申请映射并一直续约。opts 与承载所用的相同，
+    /// 使这些包不进隧道。外部地址每次变化后，在工作线程里调用 wake。
+    pub fn start(local_port: u16, opts: NetOpts, wake: impl Fn() + Send + 'static) -> Mapper {
+        Mapper::spawn(local_port, Env::system(opts), wake)
     }
 
     fn spawn(local_port: u16, env: Env, wake: impl Fn() + Send + 'static) -> Mapper {
@@ -90,7 +91,7 @@ struct Route {
 /// 与系统有关的部分。测试时换成回环上的假路由器。
 struct Env {
     route: Box<dyn Fn() -> Option<Route> + Send>,
-    mark: u32,
+    opts: NetOpts,
     /// 网关上 PCP 和 NAT-PMP 的端口。
     pmp_port: u16,
     /// SSDP 的组播地址，以及直接问网关时的端口。
@@ -101,10 +102,11 @@ struct Env {
 }
 
 impl Env {
-    fn system(mark: u32) -> Env {
+    fn system(opts: NetOpts) -> Env {
+        let o = opts.clone();
         Env {
-            route: Box::new(move || system_route(mark)),
-            mark,
+            route: Box::new(move || system_route(&o)),
+            opts,
             pmp_port: 5351,
             ssdp: SocketAddrV4::new(Ipv4Addr::new(239, 255, 255, 250), 1900),
             ssdp_port: 1900,
@@ -280,7 +282,7 @@ impl Worker {
     }
 
     fn socket(&self, ty: Type, local: Ipv4Addr) -> io::Result<Socket> {
-        socket(self.env.mark, ty, local)
+        socket(&self.env.opts, ty, local)
     }
 
     /// 收一个数据报，最迟等到 end。分段等待，线程该结束时能及时停下。
@@ -492,13 +494,9 @@ impl Worker {
     }
 }
 
-fn socket(mark: u32, ty: Type, local: Ipv4Addr) -> io::Result<Socket> {
+fn socket(o: &NetOpts, ty: Type, local: Ipv4Addr) -> io::Result<Socket> {
     let s = Socket::new(Domain::IPV4, ty, None)?;
-    #[cfg(any(target_os = "linux", target_os = "android"))]
-    if mark != 0 {
-        s.set_mark(mark)?;
-    }
-    let _ = mark;
+    crate::sys::tag(SockRef::from(&s), false, o)?;
     s.bind(&SocketAddrV4::new(local, 0).into())?;
     Ok(s)
 }
@@ -774,10 +772,10 @@ fn read_http(s: impl Read) -> Option<(u16, String)> {
 // ---- 默认网关 ----
 
 /// 本机的网关和地址。本机已有公网地址，或者没有网络时为 None，此时一个包也不发。
-fn system_route(mark: u32) -> Option<Route> {
+fn system_route(o: &NetOpts) -> Option<Route> {
     let gateway = gateway();
     // UDP 的 connect 不发包，只让内核选好出口，从而得知本机地址。取不到网关时，用任意一个公网地址代替。
-    let s = socket(mark, Type::DGRAM, Ipv4Addr::UNSPECIFIED).ok()?;
+    let s = socket(o, Type::DGRAM, Ipv4Addr::UNSPECIFIED).ok()?;
     s.connect(&SocketAddrV4::new(gateway.unwrap_or(ANYWHERE), 9).into()).ok()?;
     let local = *s.local_addr().ok()?.as_socket_ipv4()?.ip();
     shared_range(local).then_some(Route { gateway, local })
@@ -938,7 +936,7 @@ mod tests {
     fn env(pmp_port: u16, ssdp: u16) -> Env {
         Env {
             route: Box::new(|| Some(Route { gateway: Some(LO), local: LO })),
-            mark: 0,
+            opts: NetOpts::default(),
             pmp_port,
             ssdp: SocketAddrV4::new(LO, ssdp),
             ssdp_port: ssdp,

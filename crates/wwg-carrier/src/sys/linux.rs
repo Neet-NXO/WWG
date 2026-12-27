@@ -28,6 +28,9 @@ pub fn tag(s: SockRef<'_>, _v6: bool, o: &NetOpts) -> io::Result<()> {
     if o.mark != 0 {
         s.set_mark(o.mark)?;
     }
+    if o.protect.is_some_and(|f| !f(s.as_raw_fd())) {
+        return Err(io::Error::other("系统没有让这个套接字绕开隧道"));
+    }
     match &o.device {
         Some(d) => s.bind_device(Some(d.as_bytes())),
         None => Ok(()),

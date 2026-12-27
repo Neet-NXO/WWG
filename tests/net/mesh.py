@@ -41,6 +41,7 @@ class Service:
 
     def __init__(self, mesh, ns, name, role=""):
         self.mesh, self.ns, self.name, self.exe = mesh, ns, name, [mesh.node / "wwg", *role.split()]
+        self.main = self.exe  # 后台服务是哪个程序
         self.dir = mesh.dir / name
         self.dir.mkdir()
         self.args = ["--state", self.dir / "state", "--socket", self.dir / "sock"]
@@ -55,7 +56,7 @@ class Service:
     def start(self, env=None):
         (self.dir / "sock").unlink(missing_ok=True)  # 被强制结束时会留下
         with open(self.log, "a") as f:
-            self.proc = self.ns.spawn(*self.exe, "up", *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1", **(env or {})})
+            self.proc = self.ns.spawn(*self.main, "up", *self.args, stdout=f, stderr=f, env={**os.environ, "RUST_BACKTRACE": "1", **(env or {})})
         until(f"{self.name} 启动", lambda: self.alive() and (self.dir / "sock").exists())
 
     def front(self, *cmd):
@@ -249,6 +250,13 @@ class Mesh:
 
     def member(self, ns, name, role="", **env):
         m = self.members[name] = Member(self, ns, name, role)
+        m.start(env)
+        return m
+
+    def phone(self, ns, name, **env):
+        """像手机应用那样运行的成员：网卡由应用建立，见 crates/wwg-node/examples/phone.rs。"""
+        m = self.members[name] = Member(self, ns, name)
+        m.main = [self.node / "examples/phone"]
         m.start(env)
         return m
 

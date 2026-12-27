@@ -11,7 +11,7 @@
 #     api       管理接口与 NetBird 的接口定义逐字段核对
 #     mesh      多机检查：在网络命名空间里真实组网，要管理员权限
 #     ipv6      本机内核没有 IPv6 时，在虚拟机里补跑与 IPv6 有关的多机检查，要 Ubuntu 24.04
-#     cross     能不能编译到 ARM64 和 Windows
+#     cross     能不能编译到 ARM64 和 Windows；macOS 和安卓只查 Rust 代码
 #     package   编译并打包本机架构的安装文件，放在 target/out
 #     install   在 Debian 13 和 Ubuntu 22.04 的容器里安装、升级、换回旧版、卸载 target/out 里的文件
 #
@@ -33,7 +33,8 @@ tools() {
         shellcheck python3 python3-yaml python3-jsonschema curl openssl \
         iproute2 nftables iptables iputils-ping \
         musl-tools gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-x86-64-posix
-    rustup target add "$(uname -m)-unknown-linux-musl" aarch64-unknown-linux-{gnu,musl} x86_64-pc-windows-gnu
+    rustup target add "$(uname -m)-unknown-linux-musl" aarch64-unknown-linux-{gnu,musl} x86_64-pc-windows-gnu \
+        aarch64-apple-darwin aarch64-linux-android
 }
 
 web() { (cd web && npm ci && npm test); }
@@ -52,7 +53,7 @@ api() {
 }
 
 mesh() {
-    cargo build --release --locked -p wwg-node -p wwg-sim
+    cargo build --release --locked -p wwg-node -p wwg-sim --bins --examples
     root env WWG_NODE="$PWD/target/release" WWG_BIN="$PWD/target/release" python3 tests/net/test_mesh.py -j 2
 }
 
@@ -61,7 +62,7 @@ ipv6() {
         echo "本机有 IPv6，mesh 已经都查过了"
         return
     fi
-    cargo build --release --locked -p wwg-node -p wwg-sim
+    cargo build --release --locked -p wwg-node -p wwg-sim --bins --examples
     [ -e /var/tmp/wwg-ipv6-vm/kernel ] || root tests/net/vm.sh setup
     # 虚拟机里 /tmp 和 /run 是空的，仓库不能放在那里。
     root tests/net/vm.sh run "cd '$PWD'; WWG_NODE=target/release WWG_BIN='$PWD/target/release' \
@@ -72,6 +73,10 @@ cross() {
     CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
         cargo build --workspace --all-targets --locked --target aarch64-unknown-linux-gnu
     cargo clippy --workspace --all-targets --locked --target x86_64-pc-windows-gnu -- -D warnings
+    for t in aarch64-apple-darwin aarch64-linux-android; do
+        env "CC_${t//-/_}=$PWD/tests/stub-cc.sh" "AR_${t//-/_}=$PWD/tests/stub-cc.sh" \
+            cargo clippy -p wwg-node --locked --target "$t" -- -D warnings
+    done
 }
 
 # 在 glibc 2.28 的环境里编译，产物在 Debian 10、Ubuntu 20.04、RHEL 8 以上都能运行。

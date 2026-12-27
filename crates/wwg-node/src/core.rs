@@ -170,6 +170,8 @@ pub struct Core {
     trimmed: f64,
     /// 系统时间与单调时钟之差，秒。
     drift: f64,
+    /// 当时一共休眠了多久。
+    asleep: f64,
     mark: f64,
     pub busy: f64,
 }
@@ -219,6 +221,7 @@ impl Core {
             slept: 0.0,
             trimmed: 0.0,
             drift: unix_ms() as f64 * 1e-3 - now(),
+            asleep: wwg_base::asleep(),
             mark: t,
             busy: 0.0,
         })
@@ -300,8 +303,11 @@ impl Core {
         let start = now();
         self.slept += start - asked;
         let drift = unix_ms() as f64 * 1e-3 - start;
-        if drift - std::mem::replace(&mut self.drift, drift) > 10.0 {
-            self.renew_all();
+        let jump = drift - std::mem::replace(&mut self.drift, drift);
+        if jump > 1.0 {
+            let all = wwg_base::asleep();
+            let slept = all - std::mem::replace(&mut self.asleep, all);
+            self.jumped(start, jump, slept);
         }
         while let Some(e) = self.net.event() {
             self.on_net(start, e);

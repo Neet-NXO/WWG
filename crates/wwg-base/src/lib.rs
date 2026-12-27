@@ -25,6 +25,26 @@ pub fn now() -> f64 {
     1000.0 + START.get_or_init(Instant::now).elapsed().as_secs_f64()
 }
 
+/// 开机以来一共休眠了多久，秒。`now` 不计休眠的时间；Windows 上它计，所以总是 0。
+pub fn asleep() -> f64 {
+    #[cfg(unix)]
+    {
+        #[cfg(target_vendor = "apple")]
+        const PAIR: [libc::clockid_t; 2] = [libc::CLOCK_MONOTONIC_RAW, libc::CLOCK_UPTIME_RAW];
+        #[cfg(not(target_vendor = "apple"))]
+        const PAIR: [libc::clockid_t; 2] = [libc::CLOCK_BOOTTIME, libc::CLOCK_MONOTONIC];
+        let [all, awake] = PAIR.map(|id| {
+            let mut t = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+            // 安全性：只写入 t。
+            unsafe { libc::clock_gettime(id, &mut t) };
+            t.tv_sec as f64 + t.tv_nsec as f64 * 1e-9
+        });
+        all - awake
+    }
+    #[cfg(windows)]
+    0.0
+}
+
 /// 墙上时间，Unix 毫秒。
 pub fn unix_ms() -> u64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)

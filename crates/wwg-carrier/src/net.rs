@@ -214,6 +214,9 @@ impl Net {
     pub fn waker(&self) -> Waker {
         self.poll.waker()
     }
+    pub fn opts(&self) -> &NetOpts {
+        &self.opts
+    }
 
     /// 等到有事可做，或过了 timeout 秒（`f64::INFINITY` 为一直等）。也可能提早返回。
     pub fn wait(&mut self, timeout: f64) {

@@ -43,11 +43,58 @@ const NO_DNS: IpAddr = IpAddr::V4(Ipv4Addr::new(192, 0, 2, 53));
 /// 问了反射端口之后，最多等这么久就下结论。
 const LOOK: f64 = 2.0;
 
+#[derive(Default)]
 pub struct Options {
     pub state: PathBuf,
     pub socket: PathBuf,
     /// 不建虚拟网卡，只做中继。
     pub headless: bool,
+    /// 节点在手机应用里运行时给出。
+    pub app: Option<App>,
+}
+
+/// 手机上只有应用办得到的事，以及系统不让程序自己查的资料。
+pub struct App {
+    pub system: Arc<dyn System>,
+    /// 见 [`NetOpts::protect`]。
+    pub protect: Option<fn(i32) -> bool>,
+    /// 设备名，没有用 `set` 另外起名时使用。
+    pub name: String,
+    /// 系统的名称和版本，例如 `Android 15`。
+    pub os: String,
+    pub kernel: String,
+}
+
+/// 由应用实现，会在几个线程里同时调用。
+pub trait System: Send + Sync {
+    /// 照 conf 建立网卡，节点用它换下原来的；现在的网卡还合用就返回 None。不要网卡时不调用，由节点直接关闭它。
+    /// conf.exit 不为空而 addrs 为空，说明设了出口却不在网络里，此时要挡住全部流量。
+    ///
+    /// 配置变化时调用，此后在网络变化时和每隔几十秒再用同样的配置调用一次：上次可能没有做成，
+    /// 本机直连的网段也可能变了。在节点的主线程里调用，要尽快返回。
+    fn apply(&self, conf: &NetConf) -> io::Result<Option<Tun>>;
+    /// 经原来的网络解析域名，不能用可能已经指向隧道的系统 DNS。
+    fn resolve(&self, host: &str, port: u16) -> Vec<SocketAddr>;
+    /// 原来的网络所用的 DNS 服务器。
+    fn dns(&self) -> Vec<SocketAddr>;
+}
+
+/// 供别的线程使用。
+#[derive(Clone)]
+pub struct Handle {
+    moved: Arc<AtomicBool>,
+    waker: wwg_carrier::Waker,
+}
+impl Handle {
+    /// 本机的网络可能变了，节点会自己比较。
+    pub fn network_changed(&self) {
+        self.moved.store(true, Relaxed);
+        self.waker.wake();
+    }
+    /// 让 [`Node::run`] 马上再看一次该不该停下。
+    pub fn wake(&self) {
+        self.waker.wake();
+    }
 }
 
 /// 与控制器的联系。
@@ -66,6 +113,8 @@ struct Joined {
 }
 
 pub struct Node {
+    /// 替本机解析域名；本机当出口时，也代别人解析。要先于网卡（在 core 里）丢弃：地址没有了就叫不醒监听的线程。
+    dns: Dns,
     core: Core,
     id: Arc<Identity>,
     dir: Dir,
@@ -77,10 +126,11 @@ pub struct Node {
     /// 还没有答复的 wwg listen。
     opening: Vec<listen::Opening>,
     host: Option<Host>,
+    /// 有它时，网卡由应用建立，host 总是空的；conf 是最近一次交给它的配置。
+    app: Option<App>,
+    conf: NetConf,
     /// 上次设置本机网络时出的错，同样的不再报告。
     trouble: String,
-    /// 替本机解析域名；本机当出口时，也代别人解析。
-    dns: Dns,
     /// 经别的成员才能到达的域名，解析到了哪些地址。
     far: Learned,
     headless: bool,
@@ -147,14 +197,14 @@ pub fn framed(msg: &[u8]) -> Vec<u8> {
 
 /// 解析得到的端点，以及其中各地址原来的域名。
 type Found = (Vec<Endpoint>, HashMap<SocketAddr, String>);
-fn resolve(list: &[Address]) -> Found {
+fn resolve(list: &[Address], ask: impl Fn(&str, u16) -> Vec<SocketAddr>) -> Found {
     let (mut out, mut names) = (vec![], HashMap::new());
     for a in list {
         let mut add = |addr: SocketAddr| out.push(Endpoint { carrier: a.carrier, addr });
         match &a.host {
             Name::Ip(ip) => add(SocketAddr::new(*ip, a.port)),
             Name::Name(n) => {
-                for x in (n.as_str(), a.port).to_socket_addrs().into_iter().flatten().take(8) {
+                for x in ask(n, a.port).into_iter().take(8) {
                     add(x);
                     names.insert(x, n.clone());
                 }
@@ -200,14 +250,16 @@ impl Node {
     pub fn new(o: Options) -> io::Result<Node> {
         let dir = Dir::open(&o.state)?;
         let id = Arc::new(dir.identity()?);
-        let prefs = dir.prefs()?;
+        let mut prefs = dir.prefs()?;
+        prefs.tap &= o.app.is_none();
         let bad = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
         let hub = Hub::load(id.clone(), &dir, listen::FILE)?;
         let saved = dir.text(NET_FILE)?;
         let tuning = Tuning { fec: prefs.fec, max_paths: if prefs.paths > 0 { prefs.paths } else { Tuning::default().max_paths }, ..Default::default() };
         let cipher = Cipher::best();
-        // 标记要有管理员权限才能设；只做中继时用不着。
-        let mark = if o.headless { 0 } else { MARK };
+        // 标记要有管理员权限才能设；只做中继时用不着，手机上另有办法。
+        let mark = if o.headless || o.app.is_some() { 0 } else { MARK };
+        let protect = o.app.as_ref().and_then(|a| a.protect);
         let client = match saved {
             Some(s) => Some(
                 Client::load(
@@ -237,7 +289,7 @@ impl Node {
         };
         raise_files();
         let cert = if prefs.tls != 0 { Some(dir.certificate(&[])?) } else { None };
-        let mut core = Core::new(id.clone(), network, cipher, NetOpts { mark, cert, ..Default::default() }, tuning)?;
+        let mut core = Core::new(id.clone(), network, cipher, NetOpts { mark, protect, cert, ..Default::default() }, tuning)?;
         let memo = Memo::load(&dir, &mut core)?;
         core.relay.quota = prefs.relay_mbps as f64 * 125e3;
         open_main(&mut core, prefs.port)?;
@@ -248,7 +300,13 @@ impl Node {
             }
         }
         let api = Api::open(&o.socket, core.net.waker())?;
-        let dns = Dns::new(core.net.waker());
+        let dns = match &o.app {
+            Some(a) => {
+                let s = a.system.clone();
+                Dns::new(core.net.waker(), move |_| s.dns())
+            }
+            None => Dns::new(core.net.waker(), crate::dns::servers),
+        };
         let mut n = Node {
             core,
             id,
@@ -259,6 +317,8 @@ impl Node {
             hub,
             opening: vec![],
             host: None,
+            app: o.app,
+            conf: NetConf::default(),
             trouble: String::new(),
             dns,
             far: Learned::default(),
@@ -292,14 +352,11 @@ impl Node {
             dirty: true, // 设了出口却不在网络里时，也要挡住直连
             quit: false,
         };
-        // 没有通知也能工作，只是换网络后发现得晚一些。
+        // 没有通知也能工作，只是换网络后发现得晚一些。手机上由应用通知。
         #[cfg(target_os = "linux")]
-        {
-            let (moved, waker) = (n.moved.clone(), n.waker());
-            let _ = wwg_tun::on_change(move || {
-                moved.store(true, Relaxed);
-                waker.wake();
-            });
+        if n.app.is_none() {
+            let h = n.handle();
+            let _ = wwg_tun::on_change(move || h.network_changed());
         }
         if lost {
             n.warn(format!("{} 不见了，本机不再是监听端：请从备份恢复，或者重新运行 wwg listen", listen::FILE));
@@ -308,7 +365,7 @@ impl Node {
             _ if n.hub.is_some() => n.resume(client)?,
             Some(c) => n.start(c)?,
             // 上次崩溃时留下的阻断规则已经没有用处，留着的话连加入网络都做不到。
-            None if !n.headless && !n.wants_exit() => drop(clean(&o.state)),
+            None if !n.headless && n.app.is_none() && !n.wants_exit() => drop(clean(&o.state)),
             None => {}
         }
         Ok(n)
@@ -317,6 +374,10 @@ impl Node {
     pub fn waker(&self) -> wwg_carrier::Waker {
         self.core.net.waker()
     }
+    pub fn handle(&self) -> Handle {
+        Handle { moved: self.moved.clone(), waker: self.waker() }
+    }
+    /// 一直运行到 stop 返回真，或者收到停止的命令。
     pub fn run(mut self, stop: impl Fn() -> bool) -> io::Result<()> {
         while !self.quit && !stop() {
             let t = now();
@@ -430,8 +491,12 @@ impl Node {
         let Some(j) = self.net.as_ref().filter(|j| j.control.peer.is_some()) else { return };
         let allowed: Vec<Address> = j.client.code().addrs.iter().filter(|a| self.prefs.allows(a.carrier)).cloned().collect();
         let (tx, waker) = (self.names.0.clone(), self.core.net.waker());
+        let system = self.app.as_ref().map(|a| a.system.clone());
         let _ = std::thread::Builder::new().name("resolve".into()).spawn(move || {
-            let _ = tx.send(resolve(&allowed));
+            let _ = tx.send(resolve(&allowed, |host, port| match &system {
+                Some(s) => s.resolve(host, port),
+                None => (host, port).to_socket_addrs().into_iter().flatten().collect(),
+            }));
             waker.wake();
         });
     }
@@ -493,7 +558,11 @@ impl Node {
             nat::Kind::Unknown => wwg_control::Nat::Unknown,
         };
         let carriers = [Carrier::Udp, Carrier::Tcp, Carrier::Tls].into_iter().filter(|c| self.prefs.allows(*c)).collect();
-        let name = if self.prefs.name.is_empty() { host_name() } else { self.prefs.name.clone() };
+        let name = if self.prefs.name.is_empty() { self.device() } else { self.prefs.name.clone() };
+        let mut about = crate::info::collect(&self.local);
+        if let Some(a) = &self.app {
+            (about.hostname, about.os, about.kernel) = (a.name.clone(), a.os.clone(), a.kernel.clone());
+        }
         Local {
             name,
             platform: platform(),
@@ -506,9 +575,13 @@ impl Node {
                 running: self.running.clone(),
                 no_test: !self.prefs.remote_test,
                 jobs: self.prefs.remote_jobs,
-                ..crate::info::collect(&self.local)
+                ..about
             },
         }
+    }
+    /// 设备自己的名称。
+    fn device(&self) -> String {
+        self.app.as_ref().map_or_else(host_name, |a| a.name.clone())
     }
     fn report(&mut self) {
         let l = self.describe();
@@ -567,12 +640,14 @@ impl Node {
         let tun = self.core.tun.as_ref().map(|x| x.name().to_string());
         let mut list = addresses();
         list.retain(|x| Some(&x.0) != tun.as_ref());
+        // 手机上不一定查得到网卡的名称，按地址排除。
+        list.retain(|x| self.app.is_none() || !self.conf.addrs.iter().any(|a| a.addr == x.1) && !self.conf.borrow.contains(&x.1));
         list.sort();
         // 留给文档用的地址，只为查路由。
         let far = [(Ipv4Addr::new(192, 0, 2, 1), 9).into(), (Ipv6Addr::new(0x2001, 0xdb8, 0, 0, 0, 0, 0, 1), 9).into()];
         let from = Some(far.map(|a: SocketAddr| self.core.net.source(a)));
         // 装好的路由、防火墙规则和 DNS 设置可能被别的程序清掉。
-        let r = self.host.as_mut().map_or(Ok(()), Host::refresh);
+        let r = if self.app.is_some() { self.apply_app() } else { self.host.as_mut().map_or(Ok(()), Host::refresh) };
         self.report_host(r);
         self.tidy(t);
         if list == self.local && from == self.from {
@@ -660,7 +735,7 @@ impl Node {
         let port = self.port();
         if self.prefs.portmap && self.mapper.is_none() && port != 0 {
             let waker = self.core.net.waker();
-            self.mapper = Some(wwg_carrier::portmap::Mapper::start(port, if self.headless { 0 } else { MARK }, move || waker.wake()));
+            self.mapper = Some(wwg_carrier::portmap::Mapper::start(port, self.core.net.opts().clone(), move || waker.wake()));
         }
     }
 
@@ -687,7 +762,7 @@ impl Node {
                 j.client.disconnected();
                 self.state = "与控制器断开，正在重连".into();
                 self.watch = None;
-                self.stop_test(None);
+                self.stop_test(t, None);
                 self.enough(None);
             }
             Note::Message { peer, data } if Some(peer) == control => {
@@ -794,7 +869,7 @@ impl Node {
                 }
                 Event::Watch { secs, full } => self.on_watch(t, secs, full),
                 Event::Test(x) => self.on_test(t, x),
-                Event::TestStop(id) => self.stop_test(Some(&id)),
+                Event::TestStop(id) => self.stop_test(t, Some(&id)),
                 Event::Collect(c) => self.on_collect(t, c),
                 Event::More { id, at } => self.on_more(t, &id, at),
                 Event::Enough(id) => self.enough(Some(&id)),
@@ -1253,7 +1328,21 @@ impl Node {
             self.core.touch(p);
         }
     }
+    /// 网卡由应用建立时，把最近的配置交给它。
+    fn apply_app(&mut self) -> io::Result<()> {
+        let Some(app) = &self.app else { return Ok(()) };
+        if self.conf.addrs.is_empty() && self.conf.exit.is_none() {
+            self.core.tun = None;
+        } else if let Some(tun) = app.system.apply(&self.conf)? {
+            self.core.set_tun(tun, false)?;
+        }
+        Ok(())
+    }
     fn apply_host(&mut self, conf: &NetConf) -> io::Result<()> {
+        if self.app.is_some() {
+            self.conf = conf.clone();
+            return self.apply_app();
+        }
         if self.core.tun.is_none() {
             if conf.addrs.is_empty() && conf.exit.is_none() {
                 return Ok(());
@@ -1416,6 +1505,9 @@ impl Node {
             }
         }
         p.lans.dedup();
+        if p.tap && self.app.is_some() {
+            return Err("手机上没有二层虚拟网卡，不能用二层模式".into());
+        }
         if !p.certs.is_absolute() {
             return Err("certs 要写完整路径，后台服务的当前目录不是这里".into());
         }
