@@ -186,6 +186,9 @@ const HELP: &str = "\
   set [键=值]…                      查看或修改设置
   clean                             服务被强行终止后，清除留在本机的路由、防火墙规则和 DNS 设置
   version                           版本号
+  upgrade [--check] [--version 版本] [--from 目录或网址]
+                                    换成新版本，再重启本机正在运行的 WWG 服务；新版本启动不了时自动换回。
+                                    --check 只看有没有新版本
 
 同一个程序的另外两种角色，各有自己的服务和状态目录，可以与成员同时运行：
   ctl <命令>                        控制器：建立和管理网络，带网页控制台，兼默认中继；见 wwg ctl help
@@ -528,6 +531,7 @@ fn member(a: &mut Args, p: Paths, role: Role) -> Outcome {
             set(new)
         }
         "version" | "--version" | "-V" => version(),
+        "upgrade" => crate::upgrade::run(std::mem::take(&mut a.list)),
         "" | "help" | "--help" | "-h" => help(if role == Role::Relay { RELAY } else { HELP }),
         x => admin(a, s, x, json).unwrap_or_else(|| unknown(x, role)),
     }

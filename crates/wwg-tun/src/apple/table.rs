@@ -27,7 +27,11 @@ const MINOR: u32 = 0x400 | 0x2_0000 | 0x40_0000 | 0x80_0000;
 const DST: u32 = 1;
 const GATE: u32 = 2;
 const MASK: u32 = 4;
+const IFP: u32 = 0x10;
 const IFA: u32 = 0x20;
+
+/// 回环网卡 lo0 的编号，它总是第一张。
+const LO: u32 = 1;
 
 const INET: u8 = 2;
 const LINK: u8 = 18;
@@ -56,7 +60,7 @@ impl Entry {
         match via {
             Via::Tun(_) => self.dev == tun && !self.dead(),
             Via::Shut => self.dead(),
-            Via::Here => !self.dead() && self.gate.is_some_and(|g| g.is_loopback()),
+            Via::Here => !self.dead() && self.dev == LO,
             Via::Out(gate, dev) => !self.dead() && (self.gate, self.dev) == (*gate, *dev),
         }
     }
@@ -147,7 +151,8 @@ pub fn message(op: u8, to: &Prefix, via: &Via, tun: u32, bound: bool) -> Vec<u8>
         Via::Tun(_) => (None, tun, 0),
         // 标明有网关，绑定了物理网卡的承载才不会撞上它：系统按网卡找路由时，会跳过经别的网卡的网关。
         Via::Shut => (Some(lo), 0, REJECT),
-        Via::Here => (Some(lo), 0, 0),
+        // 不能标明有网关：绑定了本机地址的程序发给自己时，也会因此跳过它。
+        Via::Here => (None, LO, 0),
         Via::Out(gate, dev) => (gate, dev, 0),
     };
     let mut flags = UP | STATIC | more;
@@ -155,20 +160,22 @@ pub fn message(op: u8, to: &Prefix, via: &Via, tun: u32, bound: bool) -> Vec<u8>
     let from = if let Via::Tun(from) = via { from.filter(|_| op == ADD) } else { None };
     let mut m = vec![0; HEAD];
     put(&mut m, to.addr, 0);
+    // sockaddr_dl：只写网卡编号。
+    let link = [&[20, LINK][..], &(dev as u16).to_ne_bytes(), &[0; 16]].concat();
     match gate {
         Some(a) => put(&mut m, a, dev),
-        None => {
-            // sockaddr_dl：只写网卡编号。
-            m.extend([20, LINK]);
-            m.extend((dev as u16).to_ne_bytes());
-            m.extend([0; 16]);
-        }
+        None => m.extend(&link),
     }
     let mut addrs = DST | GATE;
     if !host {
         addrs |= MASK;
         let ones = |max: u32| u128::MAX.checked_shl(max - to.len as u32).unwrap_or(0);
         put(&mut m, if v4 { Ipv4Addr::from(ones(32) as u32).into() } else { Ipv6Addr::from(ones(128)).into() }, 0);
+    }
+    if op == ADD && *via == Via::Here {
+        // 不写明的话，系统会按目的地址认出隧道网卡，路由就加到它上面去了。
+        addrs |= IFP;
+        m.extend(&link);
     }
     if let Some(a) = from {
         addrs |= IFA;
@@ -202,7 +209,7 @@ mod tests {
             (p("203.0.113.9"), Via::Tun(gate), None, 7),
             (p("2001:db8::/33"), Via::Tun(None), None, 7),
             (p("128.0.0.0/1"), Via::Shut, Some("127.0.0.1".parse().unwrap()), 0),
-            (p("100.64.0.2"), Via::Here, Some("127.0.0.1".parse().unwrap()), 0),
+            (p("100.64.0.2"), Via::Here, None, LO),
             (p("8000::/1"), Via::Shut, Some("::1".parse().unwrap()), 0),
             (p("5.5.0.0/16"), Via::Out(gate, 4), gate, 4),
             (p("2606::/16"), Via::Out(via6, 4), via6, 4),

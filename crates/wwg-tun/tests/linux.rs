@@ -50,6 +50,8 @@ impl Ns {
         let (tx, tid) = channel();
         std::thread::spawn(move || {
             if enter() {
+                // 新的网络命名空间沿用外面的设置，装了 Docker 的机器上转发是打开的。
+                sh("echo 0 > /proc/sys/net/ipv4/ip_forward");
                 // 安全性：没有参数，不会失败。
                 let _ = tx.send(unsafe { libc::gettid() });
                 rx.into_iter().for_each(|j| j());

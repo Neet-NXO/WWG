@@ -49,6 +49,19 @@ fn halves(p: &Prefix) -> Option<[Prefix; 2]> {
     Some([Prefix { addr: p.addr, len }, Prefix { addr: upper, len }])
 }
 
+/// 隧道要盖住的网段。从零开始的要逐层拆开，留下含全零地址的那一小段不盖。
+///
+/// 程序绑定了物理网卡时（承载就是），系统拿全零地址去查表，把查到的当作默认路由，再看它是不是经这张网卡。
+/// 全零地址要是被隧道的路由盖住，绑定了网卡的就都连不出去。留下的 0.0.0.0/8 不会有人用；IPv6 要多拆两层，
+/// 把 NAT64 的 64:ff9b::/96 也盖住。
+fn spread(p: &Prefix) -> Vec<Prefix> {
+    let last = if p.is_ipv4() { 8 } else { 10 };
+    if !p.addr.is_unspecified() || p.len >= last {
+        return vec![*p];
+    }
+    (p.len..last).map(|len| halves(&Prefix { addr: p.addr, len }).unwrap()[1]).collect()
+}
+
 /// others 是路由表里不属于本隧道的，不含只对某张网卡有效的。
 ///
 /// 返回的路由里，与 others 有相同网段的（只会是单个地址，经网关）要把原来的换下来，见 [`Plan`]。
@@ -96,17 +109,18 @@ pub fn plan(c: &NetConf, others: &[Entry]) -> Plan {
         };
         if let Some(via) = global {
             // 默认路由本身不动：别的程序和系统要靠它知道上网的网卡是哪张。
-            halves(&whole(six)).unwrap().iter().filter(|x| !keep.contains(x)).for_each(|x| put(x, via, !c.fallback));
+            spread(&whole(six)).iter().filter(|x| !within(&keep, x)).for_each(|x| put(x, via, !c.fallback));
         }
         // 从宽到窄，窄的覆盖同一网段的旧值。
         let mut all: Vec<_> = lans.iter().chain(&own).map(|p| (p, true)).chain(exits.iter().map(|p| (p, !c.fallback))).collect();
         all.sort_by_key(|x| x.0.len);
-        all.iter().for_each(|(p, guard)| put(p, tun, *guard));
+        all.iter().for_each(|(p, guard)| spread(p).iter().for_each(|p| put(p, tun, *guard)));
 
         // 系统的路由里比隧道的更具体、又不该优先的：DHCP 和路由通告能往里面加任意网段，把本该加密的流量引到本地。
         for e in &others {
             let p = &e.to;
-            let special = p.is_default() || p.addr.is_loopback() || p.addr.is_multicast() || LINK_LOCAL.iter().any(|x| x.covers(p));
+            // 含全零地址的，要盖的部分都已经盖住了。
+            let special = p.addr.is_unspecified() || p.addr.is_loopback() || p.addr.is_multicast() || LINK_LOCAL.iter().any(|x| x.covers(p));
             // 只含一个地址又直连的，是本机的和路由器的。
             if special || single(p) && e.gate.is_none() || within(&keep, p) {
                 continue;
@@ -211,8 +225,9 @@ mod tests {
         assert_eq!((go(&x, &h, "1.1.1.1", true), go(&x, &h, "200.1.1.1", true), go(&x, &h, "192.168.1.9", true)), (TUN, TUN, NEAR));
         assert_eq!((go(&x, &h, "1.1.1.1", false), go(&x, &h, "200.1.1.1", false)), (SHUT, SHUT));
         // 出口没有 IPv6，也不能从本地漏出去
-        assert_eq!(go(&x, &h, "2606:4700::1", true), SHUT);
-        assert!(!x.routes.contains_key(&p("0.0.0.0/0")));
+        assert_eq!((go(&x, &h, "2606:4700::1", true), go(&x, &h, "64:ff9b::101:101", true)), (SHUT, SHUT));
+        // 绑定了物理网卡的承载靠全零地址找到原来的默认路由，它不能被盖住
+        assert!(!x.routes.keys().any(|r| r.contains([0; 4].into()) || r.contains([0u16; 8].into())));
         // 允许回落时，崩溃后走原来的网络
         let x = plan(&NetConf { exit, fallback: true, ..conf() }, &h);
         assert_eq!((go(&x, &h, "1.1.1.1", true), go(&x, &h, "1.1.1.1", false), go(&x, &h, "2606:4700::1", true)), (TUN, out(), None));
@@ -229,6 +244,8 @@ mod tests {
         let x = plan(&NetConf { exit, direct: vec![p("9.9.9.0/24")], ..conf() }, &h);
         assert_eq!((go(&x, &h, "8.8.8.8", true), go(&x, &h, "1.1.1.1", true)), (TUN, TUN));
         assert_eq!(go(&x, &h, "9.9.9.9", true), NEAR); // 用户自己指定直连的
+        let half = plan(&NetConf { exits: vec![p("0.0.0.0/1")], ..conf() }, &h);
+        assert_eq!((go(&half, &h, "1.1.1.1", true), go(&half, &h, "0.0.0.0", true)), (TUN, Some(Via::Out(Some([192, 168, 1, 66].into()), 4))));
         // 单个地址的要换下来；路由器自己的不动
         h.extend([entry("8.8.4.4", "192.168.1.66", 4), entry("198.51.100.1", "", 4)]);
         let x = plan(&NetConf { exit, ..conf() }, &h);

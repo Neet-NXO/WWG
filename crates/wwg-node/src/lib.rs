@@ -35,6 +35,7 @@ mod table;
 mod test;
 #[cfg(test)]
 mod tests;
+mod upgrade;
 mod web;
 #[cfg(windows)]
 mod win;

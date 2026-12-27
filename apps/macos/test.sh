@@ -43,7 +43,7 @@ shot() { # shot 名称 [应用的参数…]：重新打开应用，截下窗口
     screencapture -x "$shots/$name.png" || true
 }
 traces() {
-    netstat -rn | awk '$3 !~ /[Ww]/ && $3 !~ /L/ {print $1, $2, $3, $4}'
+    netstat -rn | awk '$3 !~ /[Ww]/ && $3 !~ /L/ {gsub(/r/, "", $3); print $1, $2, $3, $4}'
     echo 'list State:/Network/Service/wwg.*' | scutil
     sysctl net.inet.ip.forwarding
     find /var/run -maxdepth 1 -name 'wwg-*' 2>/dev/null || true

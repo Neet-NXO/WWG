@@ -65,11 +65,13 @@ fn conf() -> NetConf {
 fn exit() -> Option<Exit> {
     Some(Exit { v4: true, v6: false, lan: true, ..Default::default() })
 }
-/// 本机留下的痕迹，前后比较用。邻居和按目的地址派生的路由随时在变，不算。
+/// 本机留下的痕迹，前后比较用。邻居和按目的地址派生的路由随时在变，不算；空的防火墙锚点没有作用，也不算。
 fn traces() -> String {
-    let routes = sh("netstat -rn | awk '$3 !~ /[Ww]/ && $3 !~ /L/ {print $1, $2, $3, $4}'");
+    let routes = sh("netstat -rn | awk '$3 !~ /[Ww]/ && $3 !~ /L/ {gsub(/r/, \"\", $3); print $1, $2, $3, $4}'");
     let dns = sh("echo 'list State:/Network/Service/wwg.*' | scutil");
-    let rest = sh("sysctl net.inet.ip.forwarding net.inet6.ip6.forwarding; pfctl -a com.apple -s Anchors 2>/dev/null; ls /var/run | grep wwg- || true");
+    let rest = sh(
+        "sysctl net.inet.ip.forwarding net.inet6.ip6.forwarding; for a in $(pfctl -a com.apple -s Anchors 2>/dev/null | grep wwg-); do pfctl -a $a -s rules 2>/dev/null; pfctl -a $a -s nat 2>/dev/null; done; ls /var/run | grep wwg- || true",
+    );
     [routes, dns, rest].concat()
 }
 

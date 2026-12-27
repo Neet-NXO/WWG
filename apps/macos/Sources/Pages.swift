@@ -425,7 +425,7 @@ struct SettingsPage: View {
     var body: some View {
         Page(title: "设置", text: "") {
             Toggle("登录时打开 WWG 的菜单栏图标", isOn: Binding(get: { login }, set: { on in
-                do { on ? try SMAppService.mainApp.register() : try SMAppService.mainApp.unregister() } catch { model.trouble = error.localizedDescription }
+                do { try on ? SMAppService.mainApp.register() : SMAppService.mainApp.unregister() } catch { model.trouble = error.localizedDescription }
                 login = SMAppService.mainApp.status == .enabled
             }))
             Option("使用网络下发的域名解析", "用设备名就能访问其他设备。", "dns")

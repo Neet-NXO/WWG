@@ -19,7 +19,7 @@ jobs:
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
@@ -28,6 +28,12 @@ jobs:
           restore-keys: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
       - name: 编译
         run: cargo test --locked --workspace --no-run
+      - uses: actions/cache/save@v4 # 后面的测试没通过时，下次也不用从头编译
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
       - name: 真实网卡
         run: |
           t=$(cargo test --locked -p wwg-tun --test macos --no-run --message-format json | jq -r 'select(.executable != null) | .executable' | tail -1)
@@ -35,34 +41,49 @@ jobs:
           sudo perl -e 'alarm 300; exec @ARGV' "$t" --nocapture --test-threads 1
       - name: 单元测试
         if: ${{ !cancelled() }}
-        run: cargo test --locked --workspace --no-fail-fast
+        run: |
+          # Linux 上整个 127.0.0.0/8 都能用，这里只有一个地址，有几项测试要用到另外的。
+          for i in 2 3; do sudo ifconfig lo0 alias 127.0.0.$i; done
+          cargo test --locked --workspace --no-fail-fast
   app:
     if: github.repository == 'Neet-NXO/WWG'
-    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: macos-26, host: aarch64-apple-darwin }
+          - { os: macos-15-intel, host: x86_64-apple-darwin }
+    runs-on: ${{ matrix.os }}
     timeout-minutes: 60
     env:
       WWG_PROFILE: release
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/cache@v4
+      - uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             target
-          key: app-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          restore-keys: app-${{ hashFiles('Cargo.lock') }}-
+          key: app-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: app-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
       - name: 编译界面
         run: swiftc -typecheck -parse-as-library -swift-version 5 -module-name WWG -target arm64-apple-macos13.0 apps/macos/Sources/*.swift
       - name: 做 dmg
         run: apps/macos/build.sh
       - name: 扮演对方的程序
-        run: cargo build --locked --release -p wwg-node --example mirror --target aarch64-apple-darwin
+        run: cargo build --locked --release -p wwg-node --example mirror --target ${{ matrix.host }}
+      - uses: actions/cache/save@v4 # 后面的测试没通过时，下次也不用从头编译
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: app-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
       - name: 装上再试
-        run: WWG_BIN=target/aarch64-apple-darwin/release perl -e 'alarm 900; exec @ARGV' apps/macos/test.sh target/out/WWG.dmg shots
+        run: WWG_BIN=target/${{ matrix.host }}/release perl -e 'alarm 900; exec @ARGV' apps/macos/test.sh target/out/WWG.dmg shots
       - uses: actions/upload-artifact@v4
         if: ${{ !cancelled() }}
         with:
-          name: WWG
+          name: WWG-${{ matrix.os }}
           path: |
             target/out/WWG.dmg
             shots

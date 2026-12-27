@@ -208,6 +208,8 @@ fn reopened_in_the_middle() {
     let mut peers: HashMap<SockId, (u32, u32)> = HashMap::new(); // 接受方的编号 → 第几条、下一个
     let mut gone = std::collections::HashSet::new();
     let (mut count, mut frames, mut reopened) = (0, 0, 0);
+    let last = std::net::UdpSocket::bind(V4).unwrap();
+    last.set_read_timeout(Some(Duration::from_secs(1))).unwrap();
     for _ in 0..1500 {
         for _ in 0..20 {
             let i = r.below(12) as usize;
@@ -227,6 +229,10 @@ fn reopened_in_the_middle() {
             }
         }
         a.tx.flush();
+        // 有的系统上回环不是立刻送到的：最后发的到了，前面的也都到了，不会落到之后重开的套接字上。
+        assert!(put(&mut a, sa, last.local_addr().unwrap(), 0, &[0; 60]));
+        a.tx.flush();
+        last.recv(&mut [0; 60]).unwrap();
         if r.below(4) == 0 {
             let (s, ..) = dials.swap_remove(r.below(dials.len() as u64) as usize);
             a.close(s);
@@ -365,7 +371,9 @@ fn timing_and_waker() {
         assert!(d > 0.00049, "提早返回 {d}");
         best = best.min(d);
     }
-    assert!(best < 0.0006, "精度不够：{best}");
+    // macOS 会把相近的唤醒合在一起，稍晚一点。
+    let late = if cfg!(target_os = "macos") { 0.001 } else { 0.0006 };
+    assert!(best < late, "精度不够：{best}");
     for t in [0.0, -1.0, f64::NAN] {
         n.wait(t);
     }
@@ -1001,7 +1009,8 @@ fn crowd_of_strangers() {
     let mut crowd = vec![];
     for i in 0..400 {
         crowd.push(TcpStream::connect(to).unwrap());
-        if i % 50 == 49 {
+        // 一轮接入 16 条；macOS 最多只替我们攒 128 条。
+        if i % 10 == 9 {
             b.wait(0.0);
         }
     }

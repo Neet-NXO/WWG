@@ -26,8 +26,10 @@ final class Delegate: NSObject, NSApplicationDelegate {
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { n in
-            guard (n.object as? NSWindow)?.identifier?.rawValue.contains("main") == true else { return }
-            NSApp.setActivationPolicy(.accessory)
+            MainActor.assumeIsolated {
+                guard (n.object as? NSWindow)?.identifier?.rawValue.contains("main") == true else { return }
+                _ = NSApp.setActivationPolicy(.accessory)
+            }
         }
     }
     func applicationShouldTerminateAfterLastWindowClosed(_: NSApplication) -> Bool { false }

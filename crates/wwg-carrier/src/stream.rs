@@ -476,6 +476,17 @@ mod tests {
         (a, s)
     }
 
+    /// 写进去，并等到对方能读：有的系统上，回环也不是立刻送到的。
+    fn feed(a: &mut TcpStream, s: &Stream, part: &[u8]) {
+        let mut b = vec![0; 64 << 10];
+        let mut waiting = || s.sock.peek(&mut b).unwrap_or(0);
+        let (want, t) = (waiting() + part.len(), now());
+        a.write_all(part).unwrap();
+        while waiting() < want && now() - t < 1.0 {
+            std::thread::yield_now();
+        }
+    }
+
     /// 流的开头正确，后面的内容任意：不会出错，交出的帧长度都合法，不合法时能认出来。
     #[test]
     fn random_bytes_after_a_valid_head() {
@@ -501,7 +512,7 @@ mod tests {
             let (mut n, mut opened) = (0, false);
             let mut out: Vec<Pkt> = (0..1 + r.below(64)).map(|_| Pkt::default()).collect();
             for part in data.chunks(1 + r.below(3000) as usize) {
-                a.write_all(part).unwrap();
+                feed(&mut a, &s, part);
                 s.readable = true;
                 match s.step(&[[4; 32], [5; 32]], &mut pool) {
                     Step::Opened => opened = true,

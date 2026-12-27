@@ -7,7 +7,7 @@ StartLimitIntervalSec=0
 [Service]
 # 本机接口和端口都打开以后才算启动完成，所以 systemctl start 返回后马上就能用命令。
 Type=notify
-ExecStart=/usr/local/bin/wwg-relay up
+ExecStart=/usr/local/bin/wwg relay up
 Restart=always
 RestartSec=1
 # 每条 TCP、TLS 承载占一个描述符。

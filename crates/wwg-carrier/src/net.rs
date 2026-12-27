@@ -506,8 +506,11 @@ mod tests {
             }
         }
         assert!(most > 5, "{most}");
-        // 都处理完之后不再定时醒来。
-        n.wait(0.01);
+        // 都处理完之后不再定时醒来。应答被对方确认时，有的系统还会再通知一次。
+        let t = now();
+        while now() - t < 0.1 {
+            n.wait(0.02);
+        }
         assert!(n.hands.is_empty());
         let t = now();
         n.wait(0.05);

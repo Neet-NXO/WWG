@@ -15,6 +15,9 @@
 #     package   编译并打包本机架构的安装文件，放在 target/out
 #     install   在 Debian 13 和 Ubuntu 22.04 的容器里安装、升级、换回旧版、卸载 target/out 里的文件
 #
+# 只有写出来才跑的：
+#     release   和 package 一样，但 x86-64 和 ARM64 都编译，target/out 里就是发布时要上传的全部文件。要在 x86-64 的机器上跑
+#
 # 第一次用时先装工具：tests/check.sh tools（Debian、Ubuntu）。另外要有 Rust、Node 22、Docker，
 # 以及网页测试用的浏览器：cd web && npx playwright install --with-deps chromium
 set -euo pipefail
@@ -30,7 +33,7 @@ tools() {
         shellcheck python3 python3-yaml python3-jsonschema curl openssl \
         iproute2 nftables iptables iputils-ping \
         musl-tools gcc-aarch64-linux-gnu libc6-dev-arm64-cross gcc-mingw-w64-x86-64-posix
-    rustup target add "$(uname -m)-unknown-linux-musl" aarch64-unknown-linux-gnu x86_64-pc-windows-gnu \
+    rustup target add "$(uname -m)-unknown-linux-musl" aarch64-unknown-linux-{gnu,musl} x86_64-pc-windows-gnu \
         aarch64-apple-darwin aarch64-linux-android
 }
 
@@ -76,10 +79,10 @@ cross() {
     done
 }
 
-package() {
-    # 在 glibc 2.28 的环境里编译，产物在 Debian 10、Ubuntu 20.04、RHEL 8 以上都能运行。
-    WWG_IMAGE=${WWG_IMAGE-quay.io/pypa/manylinux_2_28_$(uname -m):2026.12.26-1} dist/build.sh
-}
+# 在 glibc 2.28 的环境里编译，产物在 Debian 10、Ubuntu 20.04、RHEL 8 以上都能运行。
+export WWG_IMAGE=${WWG_IMAGE-quay.io/pypa/manylinux_2_28_$(uname -m):2026.12.26-1}
+package() { dist/build.sh; }
+release() { dist/build.sh all; }
 
 install() {
     for image in debian:13 ubuntu:22.04; do
@@ -96,7 +99,7 @@ fi
 all=(web lint unit api mesh ipv6 cross package install)
 [ $# -gt 0 ] || set -- "${all[@]}"
 for step; do
-    [[ " tools ${all[*]} " == *" $step "* ]] || { echo "没有这一步：$step。可以写：tools ${all[*]}" >&2; exit 2; }
+    [[ " tools ${all[*]} release " == *" $step "* ]] || { echo "没有这一步：$step。可以写：tools ${all[*]} release" >&2; exit 2; }
 done
 mkdir -p target/check
 failed=()

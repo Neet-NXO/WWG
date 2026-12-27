@@ -17,17 +17,25 @@
 | 平台 | 状态 |
 | --- | --- |
 | Linux（x86-64、ARM64） | 可用，三层和二层 |
-| macOS、Windows、安卓、iOS | 正在编写 |
+| macOS 13 以上（苹果芯片、Intel） | 正在测试，三层；见 [docs/macos.md](docs/macos.md) |
+| Windows、安卓、iOS | 正在编写 |
 
 ## 安装
 
-Linux 用安装脚本，安装、升级、卸载、备份的完整说明见 [docs/install.md](docs/install.md)。目前没有公开发布的版本，要自己编译（需要 Rust 1.90 以上、一个 C 编译器和 Node.js 22.18 以上）：
+Linux 用安装脚本，它会问这台机器用来做什么，然后装好、连上：
+
+```sh
+curl -fsSL https://github.com/Neet-NXO/WWG/releases/latest/download/install.sh | sudo sh
+```
+
+目前还没有公开发布的版本，上面的网址要等发布以后才有。现在要自己编译（需要 Rust 1.90 以上、一个 C 编译器和 Node.js 22.18 以上）：
 
 ```sh
 dist/build.sh gnu
-sudo sh target/out/install.sh              # 成员
-sudo sh target/out/install.sh wwg-ctl      # 控制器
+sudo sh target/out/install.sh
 ```
+
+以后用 `sudo wwg upgrade` 升级，新版本启动不了时自动换回。写进自动化脚本、卸载、备份等说明见 [docs/install.md](docs/install.md)。
 
 ## 两台设备直连
 
