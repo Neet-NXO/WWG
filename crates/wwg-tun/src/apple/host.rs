@@ -140,9 +140,6 @@ impl Host {
         for (p, via) in &new {
             if let Some(e) = have.get(p) {
                 err.note(format!("替换路由 {p}"), self.routes.delete(p, &Via::Out(e.gate, e.dev), dev, false));
-            } else if *via == Via::Here {
-                // 系统自己加的 IPv6 本机路由算作邻居表项，不在读出来的表里。
-                err.note(format!("替换路由 {p}"), self.routes.delete(p, via, dev, false));
             }
             if !err.note(format!("添加路由 {p}"), self.routes.add(p, via, dev, false)) {
                 self.left.routes.remove(p);

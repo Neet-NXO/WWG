@@ -23,6 +23,7 @@ struct WWGApp: App {
 /// 窗口开着时是普通的应用；都关了就只剩菜单栏上的图标。
 final class Delegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_: Notification) {
+        if CommandLine.arguments.contains("--dark") { NSApp.appearance = NSAppearance(named: .darkAqua) } // 截图用
         NSApp.setActivationPolicy(.regular)
         NSApp.activate(ignoringOtherApps: true)
         NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification, object: nil, queue: .main) { n in
@@ -46,29 +47,22 @@ struct MainView: View {
     @State private var shown = false
 
     var body: some View {
-        VStack(spacing: 0) {
-            if model.outdated {
-                HStack {
-                    Text("后台服务与这个版本的应用不一致。")
-                    Button("更新后台服务") { model.service("install") }.disabled(model.busy)
-                    Spacer()
-                }
-                .padding(.horizontal, 16).padding(.vertical, 9)
-                .background(.quaternary)
+        // 不用 onDisappear：换到另一页时，旧的一页消失也会触发它。
+        page
+            .alert("没有成功", isPresented: Binding(get: { model.trouble != nil }, set: { if !$0 { model.trouble = nil } })) {
+                Button("好") {}
+            } message: {
+                Text(model.trouble ?? "")
             }
-            page
-        }
-        .alert("没有成功", isPresented: Binding(get: { model.trouble != nil }, set: { if !$0 { model.trouble = nil } })) {
-            Button("好") {}
-        } message: {
-            Text(model.trouble ?? "")
-        }
-        .onAppear { show(true) }
-        .onDisappear { show(false) }
-        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
-            guard let w = n.object as? NSWindow, w.identifier?.rawValue.contains("main") == true else { return }
-            show(w.occlusionState.contains(.visible)) // 被完全挡住时也不必刷新
-        }
+            .onAppear { show(true) }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeOcclusionStateNotification)) { n in
+                guard ours(n) else { return }
+                show((n.object as? NSWindow)?.occlusionState.contains(.visible) == true) // 被完全挡住时也不必刷新
+            }
+            .onReceive(NotificationCenter.default.publisher(for: NSWindow.willCloseNotification)) { if ours($0) { show(false) } }
+    }
+    private func ours(_ n: Notification) -> Bool {
+        (n.object as? NSWindow)?.identifier?.rawValue.contains("main") == true
     }
     private func show(_ on: Bool) {
         guard on != shown else { return }
@@ -81,9 +75,9 @@ struct MainView: View {
         case .loading: Color.clear
         case .missing: SetupPage()
         case .down, .denied: DownPage()
-        case .off: OffPage()
-        case .alone: JoinPage()
-        case .waiting: WaitingPage()
+        case .off: noted(OffPage())
+        case .alone: noted(JoinPage())
+        case .waiting: noted(WaitingPage())
         case .joined:
             NavigationSplitView {
                 List(selection: $place) {
@@ -98,16 +92,32 @@ struct MainView: View {
                 }
                 .navigationSplitViewColumnWidth(min: 200, ideal: 230, max: 320)
             } detail: {
-                switch place ?? .overview {
-                case .overview: OverviewPage()
-                case .exits: ExitPage()
-                case .lans: LanPage()
-                case .settings: SettingsPage()
-                case let .device(id):
-                    if let d = model.devices.first(where: { $0.id == id }) { DevicePage(device: d) } else { OverviewPage() }
-                }
+                noted(Group {
+                    switch place ?? .overview {
+                    case .overview: OverviewPage()
+                    case .exits: ExitPage()
+                    case .lans: LanPage()
+                    case .settings: SettingsPage()
+                    case let .device(id):
+                        if let d = model.devices.first(where: { $0.id == id }) { DevicePage(device: d) } else { OverviewPage() }
+                    }
+                })
             }
             .navigationTitle("")
+        }
+    }
+    /// 在页面上方提醒更新后台服务。不能包在 NavigationSplitView 外面，否则侧栏到不了窗口顶部。
+    private func noted(_ page: some View) -> some View {
+        page.safeAreaInset(edge: .top, spacing: 0) {
+            if model.outdated {
+                HStack {
+                    Text("后台服务与这个版本的应用不一致。")
+                    Button("更新后台服务") { model.service("install") }.disabled(model.busy)
+                    Spacer()
+                }
+                .padding(.horizontal, 16).padding(.vertical, 9)
+                .background(.bar)
+            }
         }
     }
 }

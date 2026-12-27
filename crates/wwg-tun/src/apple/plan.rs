@@ -162,9 +162,10 @@ pub fn plan(c: &NetConf, others: &[Entry]) -> Plan {
         if borrow.is_some() {
             out.bound.insert(whole(six));
         }
-        // 系统不会为点对点网卡的 IPv4 地址加本机路由；IPv6 的虽然加了，记的却是隧道网卡，发给自己的包照样进隧道。
+        // 系统不会为点对点网卡的 IPv4 地址加本机路由，发给自己的包会进隧道。IPv6 的由系统加，记的却是隧道网卡，
+        // 包照样进隧道，又不能换成别的：换了以后哪里都收不到。只好由读网卡的一方把它写回来。
         let all = c.addrs.iter().map(|a| a.addr).chain(c.borrow.iter().copied());
-        out.routes.extend(all.filter(family).map(|a| (Prefix::host(a), Via::Here)));
+        out.routes.extend(all.filter(|a| !six && a.is_ipv4()).map(|a| (Prefix::host(a), Via::Here)));
     }
     out
 }

@@ -32,11 +32,24 @@ finish() {
     trap - ERR
     # macOS 自带的 bash 3.2 把空数组当作没有定义。
     for p in ${pids[@]+"${pids[@]}"}; do kill "$p" 2>/dev/null || true; done
+    for s in wwg-nas wwg-clock; do sudo launchctl bootout "system/$s" 2>/dev/null || true; done
     pkill -x WWG || true
     [ ! -e "$cli" ] || sudo "$cli" service remove > /dev/null 2>&1 || true
     sudo "$bin/wwg" clean > /dev/null 2>&1 || true
 }
 trap finish EXIT
+# daemon 名称 日志 命令…：和正式的后台服务一样交给系统运行。从终端里启动的程序，计时器可能被系统推迟
+daemon() {
+    sudo python3 - "$@" <<'P'
+import plistlib, subprocess, sys
+name, log, *args = sys.argv[1:]
+path = f"/tmp/{name}.plist"
+job = {"Label": name, "ProgramArguments": args, "RunAtLoad": True, "ProcessType": "Interactive", "LegacyTimers": True}
+with open(path, "wb") as f:
+    plistlib.dump({**job, "StandardOutPath": log, "StandardErrorPath": log}, f)
+sys.exit(subprocess.run(["launchctl", "bootstrap", "system", path]).returncode)
+P
+}
 shot() { # shot 名称 [应用的参数…]：重新打开应用，截下窗口
     [ -n "$shots" ] || return 0
     local name=$1; shift
@@ -46,6 +59,20 @@ shot() { # shot 名称 [应用的参数…]：重新打开应用，截下窗口
     open -n -a "$app" --args "$@"
     sleep "${SETTLE-4}"
     screencapture -x "$shots/$name.png" || true
+    pgrep -x WWG > /dev/null || { bad "界面崩溃了：$name"; crashes; }
+}
+crashes() { # 最近一份崩溃报告里出错的线程
+    sleep 5
+    python3 - <<'P'
+import glob, json, os
+reports = sorted(glob.glob(os.path.expanduser("~/Library/Logs/DiagnosticReports/WWG*.ips")), key=os.path.getmtime)
+if not reports:
+    raise SystemExit("没有崩溃报告")
+r = json.loads(open(reports[-1]).read().split("\n", 1)[1])
+print(r.get("exception"), r.get("termination"), r.get("asi"))
+for f in r["threads"][r.get("faultingThread", 0)]["frames"][:40]:
+    print("   ", r["usedImages"][f["imageIndex"]].get("name"), f.get("symbol", hex(f["imageOffset"])))
+P
 }
 traces() {
     netstat -rn | awk '$3 !~ /[Ww]/ && $3 !~ /L/ {gsub(/r/, "", $3); print $1, $2, $3, $4}'
@@ -55,6 +82,7 @@ traces() {
 }
 
 say "安装应用"
+defaults write com.apple.CrashReporter DialogType none # 崩溃时不弹窗，免得挡住后面的截图
 before=$(traces)
 hdiutil attach -quiet -nobrowse -mountpoint "$work/dmg" "$dmg"
 ls -la "$work/dmg"
@@ -75,9 +103,9 @@ ctl init --host "$here" --name 家里 > /dev/null
 "$bin/wwg" ctl --state "$work/ctl" --socket "$work/ctl.sock" up 2> "$work/ctl.log" & pids+=($!)
 until_ok 50 ctl members
 code=$(ctl code --auto --max 0 | grep -oE '[A-Za-z0-9_:.-]{40,}' | head -1)
-nas() { "$bin/wwg" --state "$work/nas" --socket "$work/nas.sock" "$@"; }
+nas() { sudo "$bin/wwg" --state "$work/nas" --socket "$work/nas.sock" "$@"; }
 dns=$(scutil --dns | awk '/nameserver\[0\]/{print $3; exit}')
-MIRROR_DNS=$dns:53 "$bin/examples/mirror" --state "$work/nas" --socket "$work/nas.sock" 2> "$work/nas.log" & pids+=($!)
+daemon wwg-nas "$work/nas.log" /usr/bin/env "MIRROR_DNS=$dns:53" "$PWD/$bin/examples/mirror" --state "$work/nas" --socket "$work/nas.sock"
 until_ok 50 nas status
 nas join "$code" --name nas
 nas offer --exit4 --route 192.168.77.0/24
@@ -96,6 +124,21 @@ peer=$("$cli" status --json | json 'v["members"][0]["addrs"][0]')
 id=$("$cli" status --json | json 'v["members"][0]["id"]')
 tun=$("$cli" status --json | json 'v["tun"]')
 echo "本机 ${me}，对方 ${peer}，网卡 $tun"
+
+say "计时器的准头"
+cat > "$work/clock.py" <<'P'
+import select, time
+def show(what, f):
+    a = []
+    for _ in range(300):
+        t = time.perf_counter(); f(); a.append((time.perf_counter() - t) * 1e3)
+    a.sort(); print(f"  {what}：中位 {a[150]:.2f}，P90 {a[270]:.2f}，最多 {a[-1]:.2f} 毫秒", flush=True)
+show("休息 0.5 毫秒", lambda: time.sleep(0.0005))
+q = select.kqueue(); show("等事件，最多 2 毫秒", lambda: q.control(None, 1, 0.002))
+P
+echo "从终端启动："; python3 "$work/clock.py"
+daemon wwg-clock "$work/clock.log" "$(command -v python3)" "$work/clock.py"
+sleep 4; echo "由系统启动："; cat "$work/clock.log"
 
 say "收发"
 expect "能 ping 通对方" ping -c 5 -i 0.2 -t 5 "$peer"
@@ -118,8 +161,6 @@ print(f"  {'通过' if ok else '失败'}：{total >> 20} MB，内容{'一致' if
 sys.exit(not ok)
 P
 "$cli" test nas --bulk 4s || bad "测速"
-expect "用设备名访问" sh -c "dscacheutil -q host -a name nas | grep -q '$peer'"
-dscacheutil -q host -a name nas
 
 say "界面"
 python3 -c "
@@ -134,7 +175,7 @@ SETTLE=6 shot 4-设备 --page "$id"
 shot 5-出口 --page exits
 shot 6-内网 --page lans
 shot 7-设置 --page settings
-SETTLE=7 shot 8-深色 -AppleInterfaceStyle Dark
+SETTLE=7 shot 8-深色 --dark
 pkill -x WWG || true
 
 say "接入内网"
@@ -175,6 +216,17 @@ a=$(used); sleep 20; b=$(used)
 rss=$(ps -o rss= -p "$pid")
 echo "  20 秒用了 $(echo "$b - $a" | bc) 秒处理器时间，内存 $((rss / 1024)) MB"
 expect "几乎不占处理器" [ "$(echo "$b - $a < 0.1" | bc)" = 1 ]
+
+say "设备名" # 建立网页控制台的管理员之后才有
+setup=$(ctl web | sed -n 's/.*setup#code=\([A-Za-z0-9]*\).*/\1/p')
+curl -sfm 10 -o /dev/null -H 'X-WWG: 1' -H 'Content-Type: application/json' http://127.0.0.1:9180/api/setup \
+    -d "{\"email\": \"admin@example.com\", \"password\": \"correct horse 9\", \"setup_code\": \"$setup\"}"
+# shellcheck disable=SC2329 # 由 until_ok 和 expect 调用
+named() { dscacheutil -flushcache; case "$(dscacheutil -q host -a name "$1")" in *"$peer"*) ;; *) return 1 ;; esac; }
+until_ok 50 named nas.wwg.internal
+expect "用设备的域名访问" named nas.wwg.internal
+expect "只写设备名也行" named nas
+expect "别的域名照旧" curl -sfm 10 -o /dev/null https://www.apple.com
 
 say "开关"
 "$cli" service off

@@ -156,17 +156,67 @@ fn packets_move() {
     t.flush();
     let mut b = [0; 9];
     assert_eq!(app.recv_from(&mut b).unwrap(), (2, (PEER, 7).into()));
-    // 发给自己的不进隧道
+    // 发给自己的
     for own in ["100.64.0.2", "fd00:64::2"] {
         let a = UdpSocket::bind((own.parse::<IpAddr>().unwrap(), 0)).unwrap();
         a.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
-        a.send_to(b"me", a.local_addr().unwrap()).unwrap();
-        assert_eq!(a.recv_from(&mut b).unwrap_or_else(|e| panic!("{own} 连不上自己：{e}\n{}", sh("netstat -rn"))).0, 2);
         // 不绑定地址的也一样，来源就是这个地址
         let any = UdpSocket::bind(if own.contains(':') { "[::]:0" } else { "0.0.0.0:0" }).unwrap();
-        any.send_to(b"me", a.local_addr().unwrap()).unwrap();
-        assert_eq!(a.recv_from(&mut b).unwrap().1.ip().to_string(), own);
+        for from in [&a, &any] {
+            from.send_to(b"me", a.local_addr().unwrap()).unwrap();
+            if own.contains(':') {
+                // IPv6 的照样进隧道，程序把它写回去
+                let back = take(&mut t, |b| b[0] >> 4 == 6 && b[6] == 17).unwrap();
+                assert_eq!(back[8..24], back[24..40]);
+                t.write(&back);
+                t.flush();
+            }
+            let got = a.recv_from(&mut b).unwrap_or_else(|e| panic!("{own} 连不上自己：{e}\n{}", sh("netstat -s -p ip6; netstat -s -p udp; ifconfig")));
+            assert_eq!((got.0, got.1.ip().to_string()), (2, own.to_string()));
+        }
     }
+}
+
+/// 包经网卡来回一趟，以及短暂休息的准头。只打印出来看：慢了会拖累吞吐，又看不出是谁慢。
+#[test]
+fn round_trips_are_quick() {
+    let Some(_one) = alone() else { return };
+    let (mut t, mut h) = open();
+    h.apply(&conf()).unwrap();
+    let half = |mut v: Vec<f64>| {
+        v.sort_by(f64::total_cmp);
+        format!("中位 {:.2}，P90 {:.2} 毫秒", v[v.len() / 2], v[v.len() * 9 / 10])
+    };
+    let ms = |t: Instant| t.elapsed().as_secs_f64() * 1e3;
+    let nap = |_| {
+        let t = Instant::now();
+        std::thread::sleep(Duration::from_micros(500));
+        ms(t)
+    };
+    println!("\n休息 0.5 毫秒：{}", half((0..200).map(nap).collect()));
+    let app = UdpSocket::bind("0.0.0.0:0").unwrap();
+    app.set_read_timeout(Some(Duration::from_secs(2))).unwrap();
+    let port = app.local_addr().unwrap().port();
+    let echo = std::thread::spawn(move || {
+        for _ in 0..200 {
+            let mut p = libc::pollfd { fd: t.watch(), events: libc::POLLIN, revents: 0 };
+            // 安全性：只有一项，调用期间有效。
+            unsafe { libc::poll(&mut p, 1, 2000) };
+            take(&mut t, |b| to(b) == PEER);
+            t.write(&udp((PEER, 7), (ME, port), b"hi"));
+            t.flush();
+        }
+    });
+    let trip = |_| {
+        let (t, mut b) = (Instant::now(), [0; 9]);
+        app.send_to(b"hi", (PEER, 7)).unwrap();
+        app.recv_from(&mut b).unwrap();
+        let took = ms(t);
+        std::thread::sleep(Duration::from_millis(3));
+        took
+    };
+    println!("经网卡来回：{}", half((0..200).map(trip).collect()));
+    echo.join().unwrap();
 }
 
 #[test]

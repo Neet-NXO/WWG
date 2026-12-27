@@ -646,6 +646,13 @@ impl Core {
                     }
                     return r.filter(|x| *x).map(|_| ((DESK, 0), crate::chan::MTU + head));
                 }
+                // 苹果的系统把发给本机 IPv6 隧道地址的包也送进隧道，要还给它。
+                if cfg!(target_vendor = "apple") && head == 0 && dst_of(f).is_some_and(|a| access.mine(a)) {
+                    let mut b = Buf::new();
+                    b.extend_from_slice(f);
+                    back.push(b);
+                    return None;
+                }
                 let p = if head == 0
                     && let Some(p) = access.lender(f, lpm)
                 {

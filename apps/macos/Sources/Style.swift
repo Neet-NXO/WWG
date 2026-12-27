@@ -80,23 +80,31 @@ struct Ribbon: View {
     var body: some View {
         // 至少按 1 Mbps 画，免得几个保活包看起来像满速。
         let top = max(flows.map { max($0.up, $0.down) }.max() ?? 0, 125_000)
-        Canvas { c, size in
-            let mid = size.height / 2, gap = 1.5
-            let step = size.width / CGFloat(max(flows.count - 1, 1))
-            for (key, sign, color) in [(\Flow.up, -1.0, Color.sent), (\Flow.down, 1.0, Color.received)] {
-                var p = Path()
-                p.move(to: CGPoint(x: 0, y: mid + sign * gap))
-                for (i, f) in flows.enumerated() {
-                    // 开方：小流量也看得见，大流量不顶满。
-                    let h = sqrt(f[keyPath: key] / top) * (mid - gap - 2)
-                    p.addLine(to: CGPoint(x: CGFloat(i) * step, y: mid + sign * (gap + max(h, 1))))
-                }
-                p.addLine(to: CGPoint(x: size.width, y: mid + sign * gap))
-                p.closeSubpath()
-                c.fill(p, with: .color(color))
-            }
+        ZStack {
+            // 开方：小流量也看得见，大流量不顶满。
+            Wave(parts: flows.map { CGFloat(sqrt($0.up / top)) }, sign: -1).fill(Color.sent)
+            Wave(parts: flows.map { CGFloat(sqrt($0.down / top)) }, sign: 1).fill(Color.received)
         }
+        .accessibilityElement()
         .accessibilityLabel("最近一分半的流量")
+    }
+}
+/// 从中线往一边长出的一片，每一秒占满高的几成。
+struct Wave: Shape {
+    let parts: [CGFloat]
+    let sign: CGFloat
+    func path(in r: CGRect) -> Path {
+        let gap: CGFloat = 1.5
+        let base = r.midY + sign * gap, room = r.height / 2 - gap - 2
+        let step = r.width / CGFloat(max(parts.count - 1, 1))
+        var p = Path()
+        p.move(to: CGPoint(x: r.minX, y: base))
+        for (i, part) in parts.enumerated() {
+            p.addLine(to: CGPoint(x: r.minX + CGFloat(i) * step, y: base + sign * max(part * room, 1)))
+        }
+        p.addLine(to: CGPoint(x: r.maxX, y: base))
+        p.closeSubpath()
+        return p
     }
 }
 struct RateLabel: View {
