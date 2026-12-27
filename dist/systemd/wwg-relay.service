@@ -1,0 +1,39 @@
+[Unit]
+Description=WWG 独立中继
+Wants=network-online.target
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# 本机接口和端口都打开以后才算启动完成，所以 systemctl start 返回后马上就能用命令。
+Type=notify
+ExecStart=/usr/local/bin/wwg-relay up
+Restart=always
+RestartSec=1
+# 每条 TCP、TLS 承载占一个描述符。
+LimitNOFILE=65536
+# 不用管理员身份运行。CAP_NET_ADMIN 只用来放大套接字缓冲，去掉也能工作，但高速转发时容易丢包。
+DynamicUser=yes
+AmbientCapabilities=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_BIND_SERVICE
+StateDirectory=wwg-relay
+StateDirectoryMode=0700
+RuntimeDirectory=wwg-relay
+RuntimeDirectoryMode=0700
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

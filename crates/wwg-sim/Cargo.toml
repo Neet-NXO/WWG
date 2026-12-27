@@ -1,0 +1,14 @@
+[package]
+name = "wwg-sim"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+wwg-base.workspace = true
+libc.workspace = true # 网络命名空间、TUN、信号
+serde_json.workspace = true # 统计输出

@@ -1,0 +1,23 @@
+[package]
+name = "wwg-carrier"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wwg-base.workspace = true
+wwg-crypto.workspace = true
+aes = "0.9" # 流承载的长度字段：AES-256 密钥流
+http = "1.6.0" # 与下一项一起，像普通的网站那样判断请求是否合法
+httparse = "1.10.1"
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] } # 没有配置证书时生成自签名证书
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std", "tls12"] } # TLS 承载
+socket2 = { version = "0.6.7", features = ["all"] } # 建套接字、设选项，各平台通用
+webpki-roots = "1.0.12" # 严格校验证书时用的根证书
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true # 批量收发、epoll、kqueue

@@ -1,0 +1,19 @@
+[package]
+name = "wwg-base"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+small = []
+
+[dependencies]
+getrandom.workspace = true # 操作系统的加密随机数
+serde = { workspace = true, optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true # 大页建议

@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+
+[workspace.dependencies]
+wwg-base = { path = "crates/wwg-base" }
+wwg-fec = { path = "crates/wwg-fec" }
+wwg-crypto = { path = "crates/wwg-crypto" }
+wwg-link = { path = "crates/wwg-link" }
+wwg-proto = { path = "crates/wwg-proto" }
+wwg-tun = { path = "crates/wwg-tun" }
+wwg-carrier = { path = "crates/wwg-carrier" }
+wwg-control = { path = "crates/wwg-control" }
+wwg-api = { path = "crates/wwg-api" }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+zeroize = "1"
+getrandom = "0.4"
+
+[workspace.lints.rust]
+unsafe_op_in_unsafe_fn = "allow"
+
+[profile.release]
+debug = 1
+lto = "thin"
+codegen-units = 4
+panic = "unwind"
+
+# 发布用：编译慢几倍，换来更小更快的程序。
+[profile.dist]
+inherits = "release"
+debug = 0
+strip = true
+lto = "fat"
+codegen-units = 1
+
+[profile.dev]
+opt-level = 1
+
+[profile.dev.package."*"]
+opt-level = 3

@@ -1,0 +1,42 @@
+[package]
+name = "wwg-node"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wwg-base = { workspace = true }
+wwg-crypto = { workspace = true, features = ["serde"] }
+wwg-link.workspace = true
+wwg-proto.workspace = true
+wwg-tun.workspace = true
+wwg-carrier.workspace = true
+wwg-control.workspace = true
+wwg-api.workspace = true
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std"] } # 用证书的私钥签名
+serde.workspace = true
+serde_json.workspace = true
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] } # 压缩诊断资料
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true # 信号、进程 CPU 时间、文件权限
+
+[target.'cfg(windows)'.dependencies]
+windows-service = "0.8" # 向服务管理器登记、运行
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security_Authorization",
+    "Win32_Storage_FileSystem",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_IO",
+    "Win32_System_Pipes",
+    "Win32_UI_Shell",
+] } # 命名管道、目录权限
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] } # 测试用的证书

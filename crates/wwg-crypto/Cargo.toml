@@ -1,0 +1,24 @@
+[package]
+name = "wwg-crypto"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+serde = ["dep:serde"] # NodeId、NetworkId、Cipher 可直接写进 JSON
+
+[dependencies]
+wwg-base.workspace = true
+wwg-fec.workspace = true # 握手分片用的 GF(2⁸)
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc"] } # AEAD、SHA3、ML-DSA-65
+libcrux-ml-kem = { version = "0.0.13", default-features = false, features = ["mlkem768"] } # ML-KEM-768，封装随机数由我们给出
+aes = { version = "0.9", features = ["zeroize"] } # 头部掩码：单个 AES-256 分组
+zeroize.workspace = true # 密钥用完清零
+serde = { workspace = true, optional = true }
+
+[dev-dependencies]
+libcrux-ml-dsa = { version = "0.0.13", default-features = false, features = ["std", "mldsa65"] } # 与 aws-lc-rs 的签名互相核对

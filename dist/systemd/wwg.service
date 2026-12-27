@@ -1,0 +1,37 @@
+[Unit]
+Description=WWG 成员
+After=network-pre.target
+Before=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+# 本机接口和端口都打开以后才算启动完成，所以 systemctl start 返回后马上就能用命令。
+Type=notify
+ExecStart=/usr/local/bin/wwg up
+# 只在主动停止时还原路由、防火墙规则和 DNS 设置：正常退出时程序自己已经做完，等不及被强行终止时由这里补上。
+# 崩溃时不能清，否则重新启动之前，本该走出口的流量会从原来的网络出去。一直启动不起来时，运行 wwg clean 恢复网络。
+ExecStopPost=-/bin/sh -c 'case "$$SERVICE_RESULT" in success|timeout) exec /usr/local/bin/wwg clean;; esac'
+Restart=always
+RestartSec=1
+# 一侧是 NAT4 时要同时打开几百个套接字。
+LimitNOFILE=65536
+StateDirectory=wwg
+StateDirectoryMode=0700
+RuntimeDirectory=wwg
+RuntimeDirectoryMode=0700
+# 虚拟网卡、路由、出口和内网转发要用网络管理权限；改写 /etc/resolv.conf 要用文件权限。
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVERRIDE CAP_CHOWN CAP_FOWNER
+NoNewPrivileges=yes
+ProtectHome=yes
+PrivateTmp=yes
+ProtectControlGroups=yes
+# 不要写 ProtectClock：它会附带设备限制，连 /dev/net/tun 也打不开。改时钟的权限上面已经去掉了。
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=multi-user.target

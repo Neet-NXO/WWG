@@ -1,0 +1,15 @@
+[package]
+name = "wwg-control"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wwg-base = { workspace = true, features = ["serde"] }
+wwg-crypto = { workspace = true, features = ["serde"] }
+serde.workspace = true
+serde_json.workspace = true # 控制消息和存盘状态

@@ -1,0 +1,26 @@
+[package]
+name = "wwg-api"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wwg-base = { workspace = true, features = ["serde"] }
+wwg-crypto = { workspace = true, features = ["serde"] }
+wwg-control.workspace = true
+argon2 = { version = "0.6", default-features = false, features = ["alloc"] } # 登录密码的散列
+aws-lc-rs = { version = "1.20", default-features = false, features = ["aws-lc-sys", "alloc"] } # 两步验证用的 HMAC-SHA1
+flate2 = { version = "1.1.11", default-features = false, features = ["rust_backend"] } # 解开下载的地区数据库
+httparse = "1.10.1" # 解析 HTTP 请求头
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "std", "tls12"] } # 控制台的 HTTPS
+rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] } # 核对设备出示的证书
+serde.workspace = true
+serde_json.workspace = true
+webpki-roots = "1.0.12" # 系统没有根证书时，核对外部身份服务用
+
+[dev-dependencies]
+rcgen = { version = "0.14.12", default-features = false, features = ["aws_lc_rs"] } # 测试 HTTPS 和证书检查用的证书
