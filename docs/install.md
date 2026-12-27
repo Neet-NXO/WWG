@@ -18,7 +18,7 @@ curl -fsSL https://github.com/Neet-NXO/WWG/releases/latest/download/install.sh |
 
 第一次运行时，脚本会问这台机器用来做什么，照着回答就能装好、连上。
 
-目前还没有公开发布的版本，上面的网址要等发布以后才有。现在请[自己编译安装文件](#编译安装文件)，把 `target/out` 整个目录复制到要安装的机器上，在里面运行 `sudo sh install.sh`，后面的参数相同。
+机器连不上 GitHub 时，在别的电脑上从[发布页](https://github.com/Neet-NXO/WWG/releases/latest)下载全部文件，放进同一个目录，复制过去，在里面运行 `sudo sh install.sh`。[自己编译的安装文件](#编译安装文件)也这样用。
 
 也可以把要做的事直接写在后面，装好马上设置，适合写进自动化脚本：
 
@@ -199,6 +199,8 @@ tests/check.sh
 rustup target add aarch64-unknown-linux-gnu aarch64-unknown-linux-musl
 tests/check.sh release
 ```
+
+程序的版本号里带着提交号。编译用的仓库与公开的不是同一个时，设 `WWG_COMMIT` 为公开仓库里的提交号，别人才查得到。
 
 `target/out` 里就是要上传的全部文件：四个安装包、`install.sh`、`VERSION` 和 `SHA256SUMS`。上传成草稿，检查之后手动公开：
 

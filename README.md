@@ -21,20 +21,20 @@
 
 ## 安装
 
-Linux 用安装脚本，它会问这台机器用来做什么，然后装好、连上：
+Linux 用安装脚本，适用于 x86-64 和 ARM64。它会问这台机器用来做什么，然后装好、连上：
 
 ```sh
 curl -fsSL https://github.com/Neet-NXO/WWG/releases/latest/download/install.sh | sudo sh
 ```
 
-目前还没有公开发布的版本，上面的网址要等发布以后才有。现在要自己编译（需要 Rust 1.90 以上、一个 C 编译器和 Node.js 22.18 以上）：
+以后用 `sudo wwg upgrade` 升级，新版本启动不了时自动换回。写进自动化脚本、卸载、备份等说明见 [docs/install.md](docs/install.md)。
+
+也可以自己编译，需要 Rust 1.90 以上、一个 C 编译器和 Node.js 22.18 以上：
 
 ```sh
 dist/build.sh gnu
 sudo sh target/out/install.sh
 ```
-
-以后用 `sudo wwg upgrade` 升级，新版本启动不了时自动换回。写进自动化脚本、卸载、备份等说明见 [docs/install.md](docs/install.md)。
 
 ## 两台设备直连
 
