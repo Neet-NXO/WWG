@@ -91,7 +91,7 @@ impl Web {
         let kind = if tls.is_some() { "https" } else { "http" };
         let api = Api::open(&dir.0.join("console"), Arc::new(Bridge(line)), Options { hosts, tls, proxied: set.proxied })?;
         let at = match set.listen.map(TcpListener::bind) {
-            None => Err("网页控制台没有开启，可以用 wwg-ctl web on 开启".into()),
+            None => Err("网页控制台没有开启，可以用 wwg ctl web on 开启".into()),
             // 控制台打不开时，网络照常工作。
             Some(Err(e)) => Err(format!("网页控制台不能监听 {}：{e}", set.listen.expect("有地址才会监听"))),
             Some(Ok(l)) => {

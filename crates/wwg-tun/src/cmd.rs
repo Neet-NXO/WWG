@@ -10,6 +10,10 @@ fn path() -> String {
 }
 /// 运行命令并等它结束，返回标准输出；失败时把它的报错放进错误里。
 pub fn run(prog: &str, args: &[&str], stdin: &str) -> io::Result<String> {
+    output(prog, args, stdin).map(|x| x.0)
+}
+/// 同上，返回标准输出和标准错误。
+pub fn output(prog: &str, args: &[&str], stdin: &str) -> io::Result<(String, String)> {
     let mut c = Command::new(prog);
     let mut p = c
         .args(args)
@@ -22,10 +26,10 @@ pub fn run(prog: &str, args: &[&str], stdin: &str) -> io::Result<String> {
     // 输入都很短，不会因为管道写满而互相等待；对方提前退出时以它的报错为准。
     let _ = p.stdin.take().unwrap().write_all(stdin.as_bytes());
     let o = p.wait_with_output()?;
-    if o.status.success() {
-        return Ok(String::from_utf8_lossy(&o.stdout).into());
-    }
     let e = String::from_utf8_lossy(&o.stderr);
+    if o.status.success() {
+        return Ok((String::from_utf8_lossy(&o.stdout).into(), e.into()));
+    }
     Err(io::Error::other(format!("{prog} {}：{}", args.join(" "), e.trim())))
 }
 #[cfg(target_os = "linux")]

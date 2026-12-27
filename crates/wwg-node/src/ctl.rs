@@ -75,7 +75,7 @@ pub fn init(state: &std::path::Path, hosts: &[String], mut settings: Settings, p
 pub fn set_console(state: &std::path::Path, f: impl FnOnce(&mut Console)) -> Result<Console, String> {
     let e = |e: io::Error| e.to_string();
     let dir = Dir::open(state).map_err(e)?;
-    let text = dir.text(SITE).map_err(e)?.ok_or("还没有建立网络，请先运行 wwg-ctl init")?;
+    let text = dir.text(SITE).map_err(e)?.ok_or("还没有建立网络，请先运行 wwg ctl init")?;
     let mut ports: Ports = serde_json::from_str(&text).map_err(|e| format!("{SITE} 损坏：{e}"))?;
     f(&mut ports.web);
     dir.write(SITE, &serde_json::to_vec_pretty(&ports).expect("总能写成 JSON")).map_err(e)?;
@@ -96,7 +96,7 @@ impl Ctl {
         let dir = Dir::open(&state)?;
         let bad = |e: String| io::Error::new(io::ErrorKind::InvalidData, e);
         let id = Arc::new(dir.identity()?);
-        let mut hub = Hub::load(id.clone(), &dir, FILE)?.ok_or_else(|| bad("还没有建立网络，请先运行 wwg-ctl init".into()))?;
+        let mut hub = Hub::load(id.clone(), &dir, FILE)?.ok_or_else(|| bad("还没有建立网络，请先运行 wwg ctl init".into()))?;
         let ports: Ports = match dir.text(SITE)? {
             Some(s) => serde_json::from_str(&s).map_err(|e| bad(format!("{SITE} 损坏：{e}")))?,
             None => return Err(bad(format!("缺少 {SITE}"))),

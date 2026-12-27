@@ -14,7 +14,7 @@ mod plain;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as sys;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", test))]
 mod apple;
 #[cfg(target_os = "macos")]
 use apple as sys;
@@ -31,8 +31,10 @@ use windows as sys;
 pub use addrs::addresses;
 pub use net::{Exit, Forward, Host, NetConf};
 use std::io;
-#[cfg(target_os = "linux")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub use sys::on_change;
+#[cfg(target_os = "macos")]
+pub use sys::{clean, paths};
 #[cfg(windows)]
 pub use windows::addresses;
 use wwg_base::{Buf, Watch};

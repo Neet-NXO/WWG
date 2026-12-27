@@ -80,6 +80,9 @@ pub enum NetEvent {
 pub struct NetOpts {
     /// 承载套接字的 fwmark，0 为不设。仅 Linux，需要 CAP_NET_ADMIN。
     pub mark: u32,
+    /// 安卓上没有权限设 fwmark，要请系统的 VPN 服务让套接字绕开隧道（`VpnService.protect`）：参数是描述符，
+    /// 返回是否办到，办不到时这个套接字建立失败。仅 Linux 和安卓。
+    pub protect: Option<fn(i32) -> bool>,
     /// 只经这块网卡收发。
     pub device: Option<String>,
     /// 每个 UDP 套接字的收、发缓冲上限，字节。
@@ -89,10 +92,22 @@ pub struct NetOpts {
     pub cert: Option<(PathBuf, PathBuf)>,
     /// TLS 连接时按公共根证书严格校验对方。默认不校验：安全性由内层会话保证。
     pub verify: bool,
+    /// 去往各处走哪张物理网卡，见 [`Net::set_paths`]。
+    #[cfg(target_vendor = "apple")]
+    pub paths: sys::Paths,
 }
 impl Default for NetOpts {
     fn default() -> Self {
         let buffer = if wwg_base::SMALL { 4 << 20 } else { 16 << 20 };
-        NetOpts { mark: 0, device: None, buffer, cert: None, verify: false }
+        NetOpts {
+            mark: 0,
+            protect: None,
+            device: None,
+            buffer,
+            cert: None,
+            verify: false,
+            #[cfg(target_vendor = "apple")]
+            paths: Default::default(),
+        }
     }
 }

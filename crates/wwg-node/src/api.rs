@@ -3,6 +3,8 @@
 use serde_json::{Value, json};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use wwg_carrier::Waker;
 
@@ -54,6 +56,7 @@ pub struct Api {
     rx: Receiver<Call>,
     line: Line,
     path: PathBuf,
+    shut: Arc<AtomicBool>,
 }
 impl Api {
     pub fn line(&self) -> Line {
@@ -66,6 +69,8 @@ impl Api {
 impl Drop for Api {
     fn drop(&mut self) {
         if cfg!(unix) {
+            self.shut.store(true, Relaxed);
+            let _ = os::connect(&self.path); // 让 accept 返回，线程随之结束
             let _ = std::fs::remove_file(&self.path);
         }
     }
@@ -101,8 +106,10 @@ impl Api {
         let (tx, rx) = channel();
         let line = Line { tx, waker };
         let own = line.clone();
+        let shut = Arc::new(AtomicBool::new(false));
+        let done = shut.clone();
         std::thread::Builder::new().name("api".into()).spawn(move || {
-            loop {
+            while !done.load(Relaxed) {
                 let Ok(c) = l.accept() else {
                     // 多半是描述符用完了，稍等再试，免得空转。
                     std::thread::sleep(std::time::Duration::from_millis(200));
@@ -112,7 +119,7 @@ impl Api {
                 let _ = std::thread::Builder::new().name("api-conn".into()).stack_size(128 << 10).spawn(move || serve(c, &line));
             }
         })?;
-        Ok(Api { rx, line, path: path.into() })
+        Ok(Api { rx, line, path: path.into(), shut })
     }
 }
 

@@ -716,6 +716,29 @@ mod streams {
         assert!(a.notes.iter().any(|n| matches!(n, Note::Down { peer } if *peer == pa)));
     }
 
+    /// 休眠之后会话照旧，只是密钥该换就换；休眠解释不了的时间跳跃，说明可能有另一份同样的密钥，全部作废。
+    #[test]
+    fn asleep_or_copied() {
+        let nok = Key([7; 32]);
+        let (mut a, mut b) = (core(&nok), core(&nok));
+        let (pa, pb) = (knows(&mut a, &b), knows(&mut b, &a));
+        let l = a.listen(Kind::Tcp, "127.0.0.1:0".parse().unwrap()).unwrap();
+        b.set_ends(now(), pb, vec![Endpoint { carrier: Carrier::Tcp, addr: a.net.local(l).unwrap() }]);
+        b.dial(now(), pb);
+        until("会话", &mut a, &mut b, 9.0, |a, b| a.t.get(pa).unwrap().chan.is_some() && b.t.get(pb).unwrap().chan.is_some());
+        let boot = |c: &Core, p| c.t.get(p).unwrap().chan.as_ref().map(|c| c.boot);
+        let old = boot(&b, pb);
+        b.jumped(now(), 400.0, 399.5);
+        b.send_message(pb, b"awake");
+        until("醒来后的消息", &mut a, &mut b, 9.0, |a, _| a.notes.iter().any(|n| matches!(n, Note::Message { data, .. } if data == b"awake")));
+        assert!(old.is_some() && boot(&b, pb) == old);
+        // 睡过了保留会话的期限
+        b.jumped(now(), 4000.0, 4000.0);
+        until("忘掉", &mut a, &mut b, 9.0, |_, b| boot(b, pb).is_none());
+        a.jumped(now(), 4000.0, 3000.0);
+        assert!(boot(&a, pa).is_none());
+    }
+
     /// 旧的 NOK 过期之后，用它建立的会话照常，但拿着它的人发起的握手不再得到应答。
     #[test]
     fn expired_key() {

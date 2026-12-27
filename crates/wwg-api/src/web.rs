@@ -6,7 +6,7 @@ use crate::http::{Body, Request, Response};
 /// 路径（以 / 开头）和内容。
 static FILES: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/web.rs"));
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self' data:; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'";
-const NONE: &str = "<!doctype html><meta charset=utf-8><title>WWG</title><p>这个 wwg-ctl 编译时没有带上网页控制台，管理接口可以照常使用。";
+const NONE: &str = "<!doctype html><meta charset=utf-8><title>WWG</title><p>这个 wwg 编译时没有带上网页控制台，管理接口可以照常使用。";
 
 fn kind(path: &str) -> &'static str {
     match path.rsplit('.').next().unwrap_or("") {

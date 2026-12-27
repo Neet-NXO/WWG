@@ -1,0 +1,43 @@
+# 编译并测试 macOS 版。只在公开仓库的 build/macos 分支上跑，用免费的标准机器。
+name: macOS
+on:
+  push:
+    branches: [build/macos]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: macos
+  cancel-in-progress: true
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+jobs:
+  test:
+    if: github.repository == 'Neet-NXO/WWG'
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            target
+          key: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: test-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+      - name: 机器情况
+        run: |
+          sw_vers; uname -a; rustc -V; xcodebuild -version
+          netstat -rn; ifconfig; scutil --dns
+          sudo pfctl -s info 2>&1; sudo pfctl -s rules 2>&1; sudo pfctl -s nat 2>&1; cat /etc/pf.conf
+      - name: 编译
+        run: cargo test --locked --workspace --no-run
+      - name: 单元测试
+        run: cargo test --locked --workspace --no-fail-fast
+      - name: 真实网卡
+        if: ${{ !cancelled() }}
+        run: |
+          t=$(cargo test --locked -p wwg-tun --test macos --no-run --message-format json | jq -r 'select(.executable != null) | .executable' | tail -1)
+          sudo "$t" --nocapture --test-threads 1

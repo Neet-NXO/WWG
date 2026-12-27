@@ -97,7 +97,7 @@ impl Node {
             new.port = 10_000 + random_below(20_000) as u16;
         }
         self.bind(&new)?;
-        let local = Local { name: if new.name.is_empty() { host_name() } else { new.name.clone() }, ..self.describe() };
+        let local = Local { name: if new.name.is_empty() { self.device() } else { new.name.clone() }, ..self.describe() };
         let settings = Settings {
             name: local.name.chars().take(64).collect(),
             pool: match r["pool"].as_str() {

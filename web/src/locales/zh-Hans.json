@@ -451,7 +451,7 @@
   "login": {
     "create_administrator_account": "建立管理员账号",
     "name": "名字",
-    "run_wwg_ctl_web_on_the_server_to": "在服务器上运行 wwg-ctl web 查看。",
+    "run_wwg_ctl_web_on_the_server_to": "在服务器上运行 wwg ctl web 查看。",
     "setup_code": "建立码",
     "sign_in": "登录",
     "sign_in_with": "用 {name} 登录",

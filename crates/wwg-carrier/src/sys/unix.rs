@@ -60,7 +60,9 @@ pub fn fault(e: &io::Error) -> Fault {
     match e.raw_os_error().unwrap_or(0) {
         libc::EMSGSIZE => Fault::Big,
         libc::ENOBUFS | libc::EAGAIN | libc::ENOMEM => Fault::Full,
-        libc::ECONNREFUSED | libc::ENETUNREACH | libc::EHOSTUNREACH | libc::ENETDOWN | libc::EHOSTDOWN | libc::EADDRNOTAVAIL => Fault::Unreachable,
+        libc::ECONNREFUSED | libc::ENETUNREACH | libc::EHOSTUNREACH | libc::ENETDOWN | libc::EHOSTDOWN | libc::EADDRNOTAVAIL | libc::ENXIO => {
+            Fault::Unreachable
+        }
         libc::EINVAL | libc::EIO | libc::EOPNOTSUPP | libc::ENOPROTOOPT => Fault::Unsupported,
         _ => Fault::Other,
     }

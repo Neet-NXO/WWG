@@ -383,11 +383,27 @@ impl Core {
         self.relay.stop(&mut self.t, |p, c| say.push((p, c)));
         self.say(say);
     }
-    /// 系统时间忽然往前跳了：可能刚从内存快照恢复，别处还有一份同样的密钥在用。全部重新握手。
-    pub fn renew_all(&mut self) {
-        for p in self.t.iter().filter(|x| x.1.chan.is_some()).map(|x| x.0).collect::<Vec<_>>() {
-            self.drop_chan(p);
+    /// 系统时间忽然往前跳了 jump 秒，其中 slept 秒是休眠。休眠解释不了的，可能是刚从内存快照恢复，
+    /// 别处还有一份同样的密钥在用：全部重新握手。只是休眠的，会话仍然有效；手机一天要睡几百次，不能每次都重来。
+    pub fn jumped(&mut self, t: f64, jump: f64, slept: f64) {
+        if jump - slept > 10.0 {
+            for p in self.t.iter().filter(|x| x.1.chan.is_some()).map(|x| x.0).collect::<Vec<_>>() {
+                self.drop_chan(p);
+            }
+            return;
         }
+        // 单调时钟不计休眠，对端和中间的 NAT 却都过了这么久：密钥和往来的时刻都要算旧。
+        // 该保活的因此马上保活，没有回音就找新的路；久未往来的就忘掉。
+        for p in self.t.iter().map(|x| x.0).collect::<Vec<_>>() {
+            let Some(c) = self.t.get_mut(p).and_then(|x| x.chan.as_mut()) else { continue };
+            for at in [&mut c.rekey, &mut c.stale, &mut c.last_data, &mut c.last_rx, &mut c.last_out] {
+                *at -= slept;
+            }
+            c.chores = t;
+            self.touch(p);
+        }
+        // 醒来时常常已经换了网络。
+        self.notes.push_back(Note::Doubt);
     }
     /// 确认到控制器或中继的路还通不通。要等到它回答：只收到它发来的包，不能说明本机的包也能送到。没有回音就开始抢救。
     fn poke(&mut self, t: f64, p: PeerId) {

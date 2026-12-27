@@ -16,24 +16,17 @@ pub enum Isa {
 impl Isa {
     /// 本机可用的全部指令集，快的在前。
     pub fn all() -> Vec<Isa> {
-        let mut v = vec![];
         #[cfg(target_arch = "x86_64")]
-        {
+        let fast = {
             let (avx2, gfni) = (std::is_x86_feature_detected!("avx2"), std::is_x86_feature_detected!("gfni"));
-            if gfni && std::is_x86_feature_detected!("avx512bw") {
-                v.push(Isa::Avx512);
-            }
-            if gfni && avx2 {
-                v.push(Isa::Avx2Gfni);
-            }
-            if avx2 {
-                v.push(Isa::Avx2);
-            }
-        }
+            let wide = gfni && std::is_x86_feature_detected!("avx512bw");
+            [wide.then_some(Isa::Avx512), (gfni && avx2).then_some(Isa::Avx2Gfni), avx2.then_some(Isa::Avx2)]
+        };
         #[cfg(target_arch = "aarch64")]
-        v.push(Isa::Neon); // 64 位 ARM 一律具备
-        v.push(Isa::Scalar);
-        v
+        let fast = [Some(Isa::Neon)]; // 64 位 ARM 一律具备
+        #[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+        let fast = [None];
+        fast.into_iter().flatten().chain([Isa::Scalar]).collect()
     }
     pub fn best() -> Isa {
         Self::all()[0]
