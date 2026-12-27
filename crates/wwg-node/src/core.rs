@@ -25,8 +25,6 @@ use wwg_tun::Tun;
 /// 有事可做时，两轮之间至少间隔这么久，攒一批再处理：系统调用和唤醒按比例减少。
 /// 空闲后来的第一个包不受影响。
 const NAP: f64 = 0.0005;
-/// 晚了这么久才醒，就不值得歇。
-const LATE: f64 = 0.0007;
 /// 没有会话时，每个对端最多暂存这么多个包。
 const WAITING: usize = 64;
 /// 换钥之后，旧密钥再保留这么久，用来接收路上的包。
@@ -162,9 +160,6 @@ pub struct Core {
     rx: Vec<Pkt>,
     ctl: Vec<(u16, Buf)>,
     back: Vec<Buf>,
-    /// 在这之前不歇，以及上次为此等了多久。
-    awake: f64,
-    lazy: f64,
     touched: Vec<PeerId>,
     heap: BinaryHeap<Reverse<(u64, PeerId)>>,
     hs_wake: f64,
@@ -218,8 +213,6 @@ impl Core {
             rx: vec![],
             ctl: vec![],
             back: vec![],
-            awake: 0.0,
-            lazy: 0.0,
             touched: vec![],
             heap: BinaryHeap::new(),
             hs_wake: f64::INFINITY,
@@ -381,16 +374,9 @@ impl Core {
             (self.mark, self.slept) = (end, 0.0);
         }
         let rest = start + NAP - end;
-        if work && rest > 2e-5 && end >= self.awake {
+        if work && rest > 2e-5 {
             nap(rest);
-            let mut took = rest;
-            // 苹果的系统有时要过好几毫秒才叫醒，那就暂时不歇：每个包都多等这么久，比多几次系统调用更糟。
-            if cfg!(target_vendor = "apple") {
-                took = now() - end;
-                self.lazy = if took > rest + LATE { (self.lazy * 2.0).clamp(1.0, 64.0) } else { 0.0 };
-                self.awake = end + took + self.lazy;
-            }
-            self.slept += took;
+            self.slept += rest;
         }
     }
     /// 最早要处理的时刻。堆里改早过的旧时刻先丢掉：留着的话每个都会多叫醒一次，还会再排进一个新的，永远不会变少。
@@ -1175,6 +1161,8 @@ fn nap(secs: f64) {
         // 安全性：只读取 ts，第二个参数允许为空。
         unsafe { libc::nanosleep(&ts, std::ptr::null_mut()) };
     }
-    #[cfg(not(target_os = "linux"))]
+    #[cfg(target_vendor = "apple")]
+    wwg_carrier::nap(secs);
+    #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
     std::thread::sleep(std::time::Duration::from_secs_f64(secs));
 }

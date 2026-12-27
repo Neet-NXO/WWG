@@ -14,7 +14,7 @@ mod plain;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as sys;
-#[cfg(any(target_os = "macos", test))]
+#[cfg(any(target_os = "macos", all(test, target_os = "linux")))]
 mod apple;
 #[cfg(target_os = "macos")]
 use apple as sys;

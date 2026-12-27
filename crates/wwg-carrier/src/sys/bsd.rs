@@ -231,26 +231,40 @@ fn apply(kq: RawFd, c: &[libc::kevent]) -> io::Result<()> {
     }
 }
 
-/// 请系统准时叫醒。为了省电，它可能把 0.5 毫秒的休息拖成三四毫秒，每个包都因此多等，吞吐也跟着掉到几十分之一。
-/// 平时没有事做时本来就不醒来，所以不多费电。
-#[cfg(target_os = "macos")]
-fn punctual() {
-    unsafe extern "C" {
-        fn task_policy_set(task: libc::mach_port_t, flavor: u32, info: *const i32, count: u32) -> i32;
-    }
-    const TASK_BASE_QOS_POLICY: u32 = 8;
-    let tiers = [(0xff << 16) | 1, (0xfe << 16) | 1]; // LATENCY_QOS_TIER_0、THROUGHPUT_QOS_TIER_0
-    // 安全性：只读取这两个整数，个数与之一致。设不上只是慢一些。
-    #[allow(deprecated)] // 不值得为它再加依赖
-    unsafe {
-        task_policy_set(libc::mach_task_self(), TASK_BASE_QOS_POLICY, tiers.as_ptr(), 2);
+/// 严格的定时事件，到时就叫醒。普通的休息和等待，系统为了省电会推迟：想歇 0.5 毫秒，实测三四毫秒才醒，每个包都因此多等。
+/// 调整线程或进程的优先级都没有用。
+fn alarm(secs: f64) -> libc::kevent {
+    let c = change(0, libc::EVFILT_TIMER, libc::EV_ADD | libc::EV_ONESHOT, libc::NOTE_NSECONDS | libc::NOTE_CRITICAL, WAKE);
+    libc::kevent { data: (secs * 1e9) as _, ..c }
+}
+fn timespec(secs: f64) -> libc::timespec {
+    libc::timespec { tv_sec: secs.min(1e9) as _, tv_nsec: ((secs - secs.floor()) * 1e9) as _ }
+}
+/// 歇一小会儿，准时醒来。
+pub fn nap(secs: f64) {
+    thread_local!(static KQ: Option<OwnedFd> = {
+        // 安全性：不带参数的系统调用；返回的描述符没有别人持有。
+        let fd = unsafe { libc::kqueue() };
+        (fd >= 0).then(|| {
+            set_cloexec(fd);
+            // 安全性：同上。
+            unsafe { OwnedFd::from_raw_fd(fd) }
+        })
+    });
+    let c = alarm(secs);
+    let (mut out, most) = (c, timespec(secs + 0.05));
+    let done = KQ.with(|kq| {
+        let Some(kq) = kq else { return false };
+        // 安全性：各指针在调用期间有效，个数都是一。
+        unsafe { libc::kevent(kq.as_raw_fd(), &c, 1, &mut out, 1, &most) == 1 }
+    });
+    if !done {
+        std::thread::sleep(std::time::Duration::from_secs_f64(secs));
     }
 }
 
 impl Poller {
     pub fn new() -> io::Result<Poller> {
-        #[cfg(target_os = "macos")]
-        punctual();
         // 安全性：不带参数的系统调用；返回的描述符没有别人持有。
         let kq = unsafe {
             let fd = libc::kqueue();
@@ -285,10 +299,13 @@ impl Poller {
     /// 等到有事件或超时，把就绪的套接字追加到 out。返回 true 表示可能还有没列出的。
     pub fn wait(&mut self, timeout: f64, out: &mut Vec<Ready>) -> bool {
         let t = timeout.max(0.0); // NaN 也当作 0
-        let span = libc::timespec { tv_sec: t.min(1e9) as _, tv_nsec: ((t - t.floor()) * 1e9) as _ };
+        let span = timespec(t);
         let p = if t >= 1e9 { std::ptr::null() } else { &raw const span };
-        // 安全性：事件数组和时间在调用期间有效，个数与数组一致。
-        let n = unsafe { libc::kevent(self.kq.as_raw_fd(), std::ptr::null(), 0, self.events.as_mut_ptr(), self.events.len() as i32, p) };
+        // 只有忙的时候才等得这么短，要准时；久的让系统合并，省电。没用上的留在里面，最多多醒一次。
+        let strict = [alarm(t)];
+        let list = if t > 1e-5 && t < 0.02 { &strict[..] } else { &[] };
+        // 安全性：各数组和时间在调用期间有效，个数与数组一致。
+        let n = unsafe { libc::kevent(self.kq.as_raw_fd(), list.as_ptr(), list.len() as i32, self.events.as_mut_ptr(), self.events.len() as i32, p) };
         let n = n.max(0) as usize; // 出错只可能是被信号打断，当作没有事件
         out.extend(self.events[..n].iter().filter(|e| e.udata as usize != WAKE).map(|e| {
             let dead = e.flags & (libc::EV_EOF | libc::EV_ERROR) != 0;
@@ -319,6 +336,24 @@ impl Waker {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wakes_on_time() {
+        let mut p = Poller::new().unwrap();
+        let half = |f: &mut dyn FnMut()| {
+            let mut v: Vec<f64> = (0..100)
+                .map(|_| {
+                    let t = std::time::Instant::now();
+                    f();
+                    t.elapsed().as_secs_f64() * 1e3
+                })
+                .collect();
+            v.sort_by(f64::total_cmp);
+            v[50]
+        };
+        let (rest, wait) = (half(&mut || nap(0.0005)), half(&mut || _ = p.wait(0.002, &mut vec![])));
+        println!("歇 0.5 毫秒，实际 {rest:.2}；等 2 毫秒，实际 {wait:.2}");
+        assert!((0.4..1.5).contains(&rest) && (1.9..3.5).contains(&wait));
+    }
     #[test]
     fn longest_match_and_no_way_out() {
         let p = Paths::default();

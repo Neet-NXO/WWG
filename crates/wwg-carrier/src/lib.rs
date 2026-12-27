@@ -20,6 +20,8 @@ mod tx;
 
 pub use net::Net;
 pub use sys::Waker;
+#[cfg(target_vendor = "apple")]
+pub use sys::nap;
 pub use tls::{date, pem, self_signed, server as tls_server};
 pub use tx::{TooBig, Tx, TxStats};
 
